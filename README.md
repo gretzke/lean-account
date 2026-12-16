@@ -8,7 +8,8 @@ at a predicted address, send and pay for the first Frame transaction from that a
 without changing wallets. On a chain without Frames, anyone can relay a signed migration to a compatible
 wallet such as [`LeanAccountWith4337`](src/LeanAccountWith4337.sol).
 
-The account holds a list of keys. A key is an `id`, a `config` and an `authenticator`, and each key
+The account has a list of keys. The list is outside the account, in the [`Keystore`](src/Keystore.sol), under
+the account's address. A key is an `id`, a `config` and an `authenticator`, and each key
 controls the account on its own. A policy over several keys is an authenticator like any other. The default
 profile is one key under [`AllOf`](src/verifiers/AllOf.sol), which signs when both an ECDSA key and a
 leanSPHINCS key have signed. Other lists are supported.
@@ -32,7 +33,7 @@ leanSPHINCS key have signed. Other lists are supported.
 
                 migrate(implementation, initData)
 
-           One list of keys at a known storage location
+                One list of keys in the Keystore
                   Any one key authorizes migration
               Migration retains address and signers
                    Shared account update nonce
@@ -153,7 +154,7 @@ list themselves should make the same checks.
 | --- | --- | --- | --- |
 | [`EcdsaVerifier`](src/verifiers/EcdsaVerifier.sol) | `0x8A6D9307693b0eDF1F5338FD879D23b733CD8408` | The nonzero address in a 32-byte word | `0x81a1` |
 | [`LeanSphincsVerifier`](src/verifiers/LeanSphincsVerifier.sol) | `0x2f15aD84cff3598fd4B4Ff4a8bEffbF110DF918a` | `keccak256(pkSeed \|\| pkRoot)`, 18 bytes each, with a nonzero root | `0x81a3` |
-| [`AllOf`](src/verifiers/AllOf.sol) | `0x83d1e77c2dDFB51B4a29ac5362953f81d7cdD07a` | `keccak256(members)`, each member `authenticator (20 bytes) \|\| id (32 bytes)` | The claims of its members |
+| [`AllOf`](src/verifiers/AllOf.sol) | `0x5cb2dE8f1a2cA093d3C3F3276d86AC8454bDDb12` | `keccak256(members)`, each member `authenticator (20 bytes) \|\| id (32 bytes)` | The claims of its members |
 
 `config` is zero in every entry.
 
@@ -202,21 +203,52 @@ by replacing her `AllOf` key with the leanSPHINCS key alone. Both original keys 
 the leanSPHINCS claim is also the proof of the key that joins. The address, original CREATE2 salt and
 implementation stay the same.
 
-[`IPortableAccountCore`](src/interfaces/IPortableAccountCore.sol) defines `migrate(implementation, initData)`, `signers()`,
-`updateNonce()` and the ERC-7201 layout at `leanaccount.storage.LeanAccount`. Each entry is a 32-byte `id`,
-12 bytes of `config` and the `authenticator` address, in two storage slots. The list must be nonempty and
+[`IPortableAccountCore`](src/interfaces/IPortableAccountCore.sol) defines `migrate(implementation, initData)`,
+`keystore()`, `signers()` and `updateNonce()`. The account keeps no keys in its own storage. It reads them
+from the [Keystore](#keystore) and writes them there. Each entry is a 32-byte `id`,
+12 bytes of `config` and the `authenticator` address, in two storage slots of the Keystore. The list must be nonempty and
 any one key authorizes the account, so every key added to the list is a full owner. A key that needs
 several signatures is one entry under an authenticator such as `AllOf`. `config` belongs to the account.
 These wallets define no meaning for it and accept zero only. Both wallets can select other schemes,
 including a single PQ key. Losing one member of an `AllOf` key blocks that key.
 There is no threshold recovery or ERC-1271 message validation.
 
+### Keystore
+
+[`Keystore`](src/Keystore.sol) holds one ordered list of keys and one update nonce for each account. Every
+wallet implementation of an account reads the same list there, so the keys survive a change of
+implementation whatever storage layout the new wallet uses.
+
+| Function | Who calls it | What it does |
+| --- | --- | --- |
+| `signers(account)` | Anyone | Returns the list of that account. |
+| `updateNonce(account)` | Anyone | Returns the update nonce of that account. |
+| `setSigners(list)` | The account | Replaces the caller's list. It refuses an empty list. |
+| `increaseUpdateNonce()` | The account | Adds one to the caller's update nonce, which an account does when it migrates. |
+
+Only the account writes its own list, because the Keystore uses the caller's address as the account. The
+Keystore checks no signature and calls no other contract. The wallet code decides which lists it accepts
+and who may change them, as described below.
+
+Those checks run in `setSigners` of the wallet code. A call that the account sends to the Keystore itself,
+through `execute` or a `SENDER` frame, replaces the list without them, so a new key joins without a proof.
+One current key approves such a call, as it approves a migration to any code. A delegated EOA whose ECDSA
+key still signs transactions can make the same call in a plain transaction.
+
+`SignerAdded` and `SignerRemoved` come from the Keystore for every account, with the account, the `id` and
+the authenticator as topics. One log filter on an `id` therefore finds every account that the key controls.
+
+Each storage slot of the Keystore has the form `keccak256(account || x) + n`. ERC-7562 associates such a
+slot with the account, and the [layout test](test/frame/Delegation.t.sol) checks the slots. On Frames, the
+draft's public mempool rules let validation read only the sender's own storage. `verifyFrame` reads the
+Keystore, so a public Frames mempool has to admit that read before it accepts these transactions.
+
 ### `AllOf`
 
 [`AllOf`](src/verifiers/AllOf.sol) makes several keys one key that signs when every one of them has signed.
 A member is `authenticator (20 bytes) || id (32 bytes)`, and the `id` of the key is the Keccak-256 hash of
-the members in their order. The account stores only that hash, so every use carries the members. `AllOf`
-keeps no storage. Under the draft's public mempool rules, validation may read only the sender's storage.
+the members in their order. The Keystore holds only that hash, so every use carries the members. `AllOf`
+keeps no storage.
 
 A member is a single key: it names exactly one Frames claim and takes no data of its own. `AllOf` refuses
 two members that name the same claim, on both transports, so one proof never counts twice. A key that
@@ -230,7 +262,8 @@ and cannot look inside an `AllOf` key.
    or a `SENDER` self-call for Frames.
 2. The destination implementation must accept the live list through
    [`IPortableImplementation.checkSigners`](src/interfaces/IPortableImplementation.sol)
-   and return `SIGNER_STORAGE`. Our implementations perform this check only when called directly.
+   and return the address of the Keystore that the account uses. Our implementations perform this check
+   only when called directly.
 3. If supplied, `initData` runs by delegatecall into the new code **before** switching. It sees the account's
    storage and the caller of `migrate` (the account for installation or a self-call, the EntryPoint
    for a direct migration UserOperation).
@@ -239,7 +272,7 @@ and cannot look inside an `AllOf` key.
 4. A proxy updates its ERC-1967 implementation slot. A delegated EOA requests `SETSELFDELEGATE`. Its new code
    takes effect at the end of the top-level frame under [EIP-7851](https://eips.ethereum.org/EIPS/eip-7851).
 
-The check catches mismatched storage identifiers and rejected keys. It cannot establish that an arbitrary
+The check catches a destination that reads another Keystore, and rejected keys. It cannot establish that an arbitrary
 verifier implements ERC-7913 correctly or that a third-party wallet will honor future migrations. **Choosing the destination grants it full control.**
 Verify the actual code and supported transports on that chain before signing. Installing a Frames-only
 destination on a chain without compatible Frames can strand the account. The factory retains no upgrade
@@ -271,14 +304,14 @@ For ERC-4337, pass an empty proof array after [staging proofs](#erc-4337) if the
 would exceed the public mempool limit. The migration is last. A delegated EOA continues to run its
 previous implementation until the top-level frame commits.
 
-The shared ERC-7201 layout keeps `signers` at its original slot and appends `uint256 updateNonce`.
+The Keystore keeps `updateNonce` next to the list.
 Initialization starts at zero. Each successful rotation or migration increments the nonce once,
 so a combined update increments it twice.
 Ordinary payments, proof registration and reverted updates leave it unchanged. It is independent of
 the EntryPoint and transaction nonces. This release has no cross-chain history replay.
 
-All destinations must support the shared layout and `checkSigners`. A modular wallet with a different
-storage layout needs to implement this interface and preserve the signer list and nonce before it can
+All destinations must read the same Keystore and implement `checkSigners`. A modular wallet keeps its own
+storage layout. It has to read the keys from the Keystore and implement this interface before it can
 be used directly. There is no separate arbitrary installation path.
 
 ## Four account flows
@@ -338,8 +371,8 @@ as complete. See [the sponsored setup tests](test/SponsoredSetup.t.sol).
 
 Both wallets inherit `setSigners` and `setSignersAndMigrate` from [`LeanAccountBase`](src/LeanAccountBase.sol).
 Frames uses native claims. `LeanAccountWith4337` also accepts inline or staged proofs through ERC-4337.
-Both paths call [`PortableAccountCore._replaceSigners`](src/PortableAccountCore.sol) to replace the same
-list, emit signer events and advance the same update nonce.
+Both paths call [`PortableAccountCore._replaceSigners`](src/PortableAccountCore.sol), which hands the new
+list to the Keystore. The Keystore replaces the list, emits the signer events and advances the update nonce.
 
 ### ERC-4337
 
@@ -492,11 +525,11 @@ forge script script/Deploy.s.sol --rpc-url "$RPC_URL" --broadcast --slow --priva
 with zero salt. It checks all four addresses and code hashes, including on reruns. To deploy only these dependencies,
 add `--sig "deployVerifiers()"` to the command above.
 
-The full script deploys or reuses the Frame helper and `UniversalAccountFactory`, which creates the shared
-`LeanAccount`. It also deploys `LeanAccountWith4337` if code exists at the canonical EntryPoint address.
+The full script deploys or reuses the Frame helper, the `Keystore` and `UniversalAccountFactory`, which
+creates the shared `LeanAccount`. It also deploys `LeanAccountWith4337` if code exists at the canonical EntryPoint address.
 Check the deployer and EntryPoint code on each network. The script does not authenticate those deployments.
 
-[`DeployFrames.s.sol`](script/DeployFrames.s.sol) deploys or reuses the same helper and factory and returns
+[`DeployFrames.s.sol`](script/DeployFrames.s.sol) deploys or reuses the same helper, Keystore and factory and returns
 `factory.initialImplementation()`. This address also works as the EOA delegation target. Supply the signer
 adapters separately when using this script.
 

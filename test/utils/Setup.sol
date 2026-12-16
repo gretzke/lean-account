@@ -9,6 +9,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 
 import {Deploy, ENTRY_POINT_V09} from "../../script/Deploy.s.sol";
 import {IVerifier} from "../../src/interfaces/IVerifier.sol";
+import {Keystore} from "../../src/Keystore.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
@@ -45,6 +46,8 @@ abstract contract Setup is Test {
     /// yul/LeanSphincsProof.yul: leanSphincs as the verifier of a PROOF frame.
     address leanSphincsProof;
     address internal frameHelper;
+    /// The one Keystore of the tests, which holds the keys of every account.
+    Keystore keystore;
     IVerifier leanSphincsVerifier;
     IVerifier ecdsaVerifier;
     IVerifier allOf;
@@ -64,7 +67,8 @@ abstract contract Setup is Test {
     function setUp() public virtual {
         new Deploy().deployVerifiers();
         frameHelper = _deploy(FrameCode.FRAME_HELPER);
-        factory = new UniversalAccountFactory(frameHelper);
+        keystore = new Keystore();
+        factory = new UniversalAccountFactory(frameHelper, keystore);
         initialImplementation = factory.initialImplementation();
         vm.setNonce(ENTRY_POINT_V09, 1);
         deployCodeTo("EntryPoint.sol:EntryPoint", ENTRY_POINT_V09);
@@ -75,7 +79,7 @@ abstract contract Setup is Test {
         leanSphincsVerifier = DefaultVerifiers.LEAN_SPHINCS;
         allOf = DefaultVerifiers.ALL_OF;
         leanSphincs = LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs();
-        implementation = new LeanAccountWith4337(entryPoint, frameHelper);
+        implementation = new LeanAccountWith4337(entryPoint, frameHelper, keystore);
         counter = new Counter();
         (alice, aliceKey) = makeAddrAndKey("alice");
     }

@@ -7,7 +7,8 @@ import {P256} from "@openzeppelin/contracts/utils/cryptography/P256.sol";
 import {ERC7913P256Verifier} from "@openzeppelin/contracts/utils/cryptography/verifiers/ERC7913P256Verifier.sol";
 import {UniversalAccountFactory} from "../src/UniversalAccountFactory.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
-import {IPortableAccountCore as Core, SIGNER_STORAGE} from "../src/interfaces/IPortableAccountCore.sol";
+import {IKeystore} from "../src/interfaces/IKeystore.sol";
+import {IPortableAccountCore as Core} from "../src/interfaces/IPortableAccountCore.sol";
 import {IPortableImplementation} from "../src/interfaces/IPortableImplementation.sol";
 import {IVerifier} from "../src/interfaces/IVerifier.sol";
 import {PortableAccountCore} from "../src/PortableAccountCore.sol";
@@ -29,8 +30,10 @@ contract P256ByHash is IERC7913SignatureVerifier {
 contract SetupWallet is PortableAccountCore, IPortableImplementation {
     uint256 public setting;
 
-    function checkSigners(Signer[] calldata) external pure returns (bytes32) {
-        return SIGNER_STORAGE;
+    constructor(IKeystore keystore_) PortableAccountCore(keystore_) {}
+
+    function checkSigners(Signer[] calldata) external view returns (address) {
+        return address(KEYSTORE);
     }
 
     function setup(uint256 value) external onlySelf {
@@ -39,7 +42,9 @@ contract SetupWallet is PortableAccountCore, IPortableImplementation {
     }
 
     function changePolicy() external onlySelf {
-        _replaceSigners(new Signer[](0));
+        Signer[] memory other = new Signer[](1);
+        other[0] = Signer(bytes32(uint256(1)), 0, address(this));
+        _replaceSigners(other);
     }
 
     function nestedMigration(address destination) external onlySelf {
@@ -49,9 +54,9 @@ contract SetupWallet is PortableAccountCore, IPortableImplementation {
     function _authorizeMigration() internal view override onlySelf {}
 }
 
-contract DifferentLayout is IPortableImplementation {
-    function checkSigners(Core.Signer[] calldata) external pure returns (bytes32) {
-        return keccak256("different.layout");
+contract DifferentKeystore is IPortableImplementation {
+    function checkSigners(Core.Signer[] calldata) external view returns (address) {
+        return address(this);
     }
 }
 
@@ -90,7 +95,7 @@ contract GenericBootloaderTest is Setup {
     function test_sameRecipeOnAnotherChainWithoutEntryPointOrFrameOpcodes() public {
         Core.Signer[] memory initial = _hybridSigners(alice, _key("same"));
         uint256 before = vm.snapshotState();
-        UniversalAccountFactory first = new UniversalAccountFactory{salt: 0}(frameHelper);
+        UniversalAccountFactory first = new UniversalAccountFactory{salt: 0}(frameHelper, keystore);
         address predicted = first.getAddress(initial);
         address original = address(first.initialImplementation());
         bytes32 codeHash = original.codehash;
@@ -99,7 +104,7 @@ contract GenericBootloaderTest is Setup {
 
         vm.chainId(block.chainid + 1);
         vm.etch(address(entryPoint), "");
-        UniversalAccountFactory second = new UniversalAccountFactory{salt: 0}(frameHelper);
+        UniversalAccountFactory second = new UniversalAccountFactory{salt: 0}(frameHelper, keystore);
         assertEq(address(first), address(second));
         assertEq(original, address(second.initialImplementation()));
         assertEq(original.codehash, codeHash);
@@ -273,7 +278,7 @@ contract GenericBootloaderTest is Setup {
         );
         assertEq(predicted.code.length, 0);
 
-        address target = address(new SetupWallet());
+        address target = address(new SetupWallet(keystore));
         digest = initialImplementation.migrationHash(predicted, target, "", deadline);
         (r, s) = vm.signP256(aliceKey, digest);
         if (uint256(s) > P256.N / 2) s = bytes32(P256.N - uint256(s));
@@ -393,7 +398,7 @@ contract GenericBootloaderTest is Setup {
     function test_incompatibleDestinationsRollBackCreation() public {
         Core.Signer[] memory list = _single();
         address account = factory.getAddress(list);
-        address[3] memory targets = [address(counter), address(_create(list)), address(new DifferentLayout())];
+        address[3] memory targets = [address(counter), address(_create(list)), address(new DifferentKeystore())];
         uint256 deadline = block.timestamp + 1 hours;
         for (uint256 i; i < targets.length; ++i) {
             address target = targets[i];
@@ -408,7 +413,7 @@ contract GenericBootloaderTest is Setup {
     function test_signedSetupCannotRotateOrNestAMigrationAndCanRetry() public {
         Core.Signer[] memory list = _single();
         address account = factory.create(list);
-        SetupWallet wallet = new SetupWallet();
+        SetupWallet wallet = new SetupWallet(keystore);
         address target = address(wallet);
         uint256 deadline = block.timestamp + 1 hours;
         bytes memory setup = abi.encodeCall(wallet.changePolicy, ());

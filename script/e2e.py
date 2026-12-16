@@ -43,7 +43,7 @@ BUNDLER = os.environ.get("BUNDLER_URL")
 # Deploy.s.sol checks these addresses and their code against DefaultVerifiers.sol.
 ECDSA = "0x8A6D9307693b0eDF1F5338FD879D23b733CD8408"
 LEAN_SPHINCS = "0x2f15aD84cff3598fd4B4Ff4a8bEffbF110DF918a"
-ALL_OF = "0x83d1e77c2dDFB51B4a29ac5362953f81d7cdD07a"
+ALL_OF = "0x5cb2dE8f1a2cA093d3C3F3276d86AC8454bDDb12"
 # A signer: id, config, authenticator.
 SIGNERS = "(bytes32,bytes12,address)[]"
 NO_CONFIG = "0x" + "00" * 12

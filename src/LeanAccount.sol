@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
+import {IKeystore} from "./interfaces/IKeystore.sol";
 import {IUniversalAccountFactory} from "./interfaces/IUniversalAccountFactory.sol";
 import {LeanAccountBase} from "./LeanAccountBase.sol";
 import {SignerValidation} from "./libraries/SignerValidation.sol";
@@ -21,7 +22,9 @@ contract LeanAccount is LeanAccountBase {
     error WrongInitialSigners();
     error InvalidAuthorization();
 
-    constructor(Signer[] memory initialSigners, address frameHelper_) LeanAccountBase(frameHelper_) {
+    constructor(Signer[] memory initialSigners, address frameHelper_, IKeystore keystore_)
+        LeanAccountBase(frameHelper_, keystore_)
+    {
         if (initialSigners.length != 0) _setInitialSigners(initialSigners);
     }
 

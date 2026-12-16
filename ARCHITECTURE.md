@@ -2,11 +2,12 @@
 
 A short map of how the account works. The [README](README.md) has the details.
 
-The account has three parts:
+There are four parts:
 
-1. **The account address.** It holds the funds and a list of keys.
+1. **The account address.** It holds the funds and runs the wallet code.
 2. **The wallet code.** It decides when a transaction is approved. It can be replaced.
-3. **Authenticators.** These are separate contracts. Each one checks signatures for one kind of key.
+3. **The Keystore.** One contract for all accounts. It holds the key list of each account.
+4. **Authenticators.** These are separate contracts. Each one checks signatures for one kind of key.
 
 ## The account in one picture
 
@@ -16,7 +17,10 @@ The example account below has two keys. Either key controls the account on its o
 flowchart LR
     subgraph ACC["Account, one address"]
         CODE["Wallet code<br/>replaceable"]
-        subgraph LIST["Key list, in the account's storage"]
+    end
+
+    subgraph KS["Keystore, one contract for all accounts"]
+        subgraph LIST["Key list of this account"]
             K0["Key 0<br/>id, config, authenticator"]
             K1["Key 1<br/>id, config, authenticator"]
         end
@@ -28,14 +32,17 @@ flowchart LR
         LV["LeanSphincsVerifier"]
     end
 
-    CODE -->|"reads"| LIST
+    CODE -->|"reads and writes"| LIST
     K0 -->|"authenticator"| AO
     K1 -->|"authenticator"| LV
     AO -->|"member"| EV
     AO -->|"member"| LV
 ```
 
-- Each key stores the address of its authenticator. That address is the only link from the account to an
+- The account stores no keys. Its wallet code knows the address of the Keystore and reads the account's list
+  from it.
+- Only the account can write its own list. The Keystore takes the caller's address as the account.
+- Each key stores the address of its authenticator. That address is the only link from a key to an
   authenticator.
 - `AllOf` is an authenticator like the others. Its key stands for several member keys, and all of them must
   sign.
@@ -43,8 +50,8 @@ flowchart LR
 
 ## How keys are stored
 
-The key list is in the account's own storage, at a fixed location named `SIGNER_STORAGE`. Every wallet code
-reads the same location, so the keys survive a change of wallet code.
+The [Keystore](src/Keystore.sol) holds one ordered list of keys for each account. Every wallet code reads
+the same Keystore, so the keys survive a change of wallet code.
 
 A key has three fields:
 
@@ -62,8 +69,11 @@ What goes in `id` depends on the authenticator:
 | `LeanSphincsVerifier` | The hash of the public key |
 | `AllOf` | The hash of its member keys |
 
-The account does not store a leanSPHINCS public key or the members of an `AllOf` key. The signature carries
+The Keystore does not hold a leanSPHINCS public key or the members of an `AllOf` key. The signature carries
 them, and the authenticator checks them against the hash in `id`.
+
+The Keystore emits an event for each key that joins or leaves a list, with the account and the `id` as
+topics. One log filter on an `id` finds every account that the key controls.
 
 ## How a transaction is approved
 
@@ -71,12 +81,14 @@ them, and the authenticator checks them against the hash in `id`.
 sequenceDiagram
     participant S as Sender
     participant A as Account
-    participant K as Authenticator of that key
+    participant K as Keystore
+    participant U as Authenticator of that key
 
     S->>A: Transaction, key number, signature
-    Note over A: Read that key from the key list
-    A->>K: Did key id sign this transaction?
-    K-->>A: Yes or no
+    A->>K: Which keys does this account have?
+    K-->>A: The key list
+    A->>U: Did key id sign this transaction?
+    U-->>A: Yes or no
     Note over A: On yes, approve and run the transaction
 ```
 
@@ -90,21 +102,26 @@ The question depends on the transaction type:
 | ERC-4337 | "Is this a valid signature for key `id`?" The call is `verify`. |
 | Frames (EIP-8141) | "Which proofs does key `id` need?" The call is `frameClaims`. The protocol checks the proofs, and the account checks that the transaction has them. |
 
+On Frames, the draft public mempool rules let validation read only the account's own storage. Reading the
+Keystore needs an addition to that rule.
+
 ## What can change
 
 | Action | Call | What changes | What stays |
 | --- | --- | --- | --- |
-| Rotate keys | `setSigners`, or `setSigners4337` on ERC-4337 | The key list | The address and the wallet code |
+| Rotate keys | `setSigners`, or `setSigners4337` on ERC-4337 | The key list in the Keystore | The address and the wallet code |
 | Change wallet | `migrate` | The wallet code | The address and the key list |
 
-One current key approves either action. A new key has to prove itself before it joins the list. Before a
-migration, the new wallet code confirms that it can use the current keys.
+One current key approves either action. `setSigners` asks every new key to prove itself before it joins the
+list. Before a
+migration, the new wallet code confirms that it reads the same Keystore and can use the current keys.
 
 ## Where the code is
 
 | Part | File |
 | --- | --- |
-| Key record and storage location | [`src/interfaces/IPortableAccountCore.sol`](src/interfaces/IPortableAccountCore.sol) |
+| Keystore | [`src/Keystore.sol`](src/Keystore.sol) |
+| Key record | [`src/interfaces/IPortableAccountCore.sol`](src/interfaces/IPortableAccountCore.sol) |
 | Wallet code for Frames, the first code of every new account | [`src/LeanAccount.sol`](src/LeanAccount.sol) |
 | Wallet code for Frames and ERC-4337 | [`src/LeanAccountWith4337.sol`](src/LeanAccountWith4337.sol) |
 | Authenticators | [`src/verifiers/`](src/verifiers) |

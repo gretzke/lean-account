@@ -42,14 +42,14 @@ contract FrameBootloaderTest is FrameSetup {
 
     function setUp() public override {
         super.setUp();
-        frames = new LeanAccountHarness(new Core.Signer[](0), frameHelper, model);
+        frames = new LeanAccountHarness(new Core.Signer[](0), frameHelper, model, keystore);
         deadline = block.timestamp + 1 hours;
 
         address owner;
         (owner, relayKey) = makeAddrAndKey("independent relay");
         Core.Signer[] memory list = new Core.Signer[](1);
         list[0] = _signer(ecdsaVerifier, abi.encodePacked(owner));
-        relay = address(new LeanAccountHarness(list, frameHelper, model));
+        relay = address(new LeanAccountHarness(list, frameHelper, model, keystore));
         vm.deal(relay, 1 ether);
 
         // Constructors check the deployed helper's runtime before we substitute the instruction model.

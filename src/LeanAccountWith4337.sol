@@ -8,6 +8,7 @@ import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {TransientSlot} from "@openzeppelin/contracts/utils/TransientSlot.sol";
 import {IExecution4337} from "./interfaces/IExecution4337.sol";
+import {IKeystore} from "./interfaces/IKeystore.sol";
 import {IVerifier} from "./interfaces/IVerifier.sol";
 import {LeanAccountBase} from "./LeanAccountBase.sol";
 import {SignerValidation} from "./libraries/SignerValidation.sol";
@@ -50,7 +51,9 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
     error PendingExecution();
     error UnsupportedExecution();
 
-    constructor(IEntryPoint entryPoint_, address frameHelper_) LeanAccountBase(frameHelper_) {
+    constructor(IEntryPoint entryPoint_, address frameHelper_, IKeystore keystore_)
+        LeanAccountBase(frameHelper_, keystore_)
+    {
         ENTRY_POINT = entryPoint_;
         // Avoid a call back into the EntryPoint during validation (ERC-7562).
         SENDER_CREATOR = address(entryPoint_.senderCreator());
@@ -154,8 +157,9 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
         view
     {
         require(proofs.length == signers_.length, InvalidProof());
+        Signer[] memory current = all ? new Signer[](0) : _signers();
         for (uint256 i = 0; i < signers_.length; ++i) {
-            if (!all && _isSigner(signers_[i])) continue;
+            if (_isSigner(current, signers_[i])) continue;
             require(SignerValidation.verify(signers_[i], digest, proofs[i]), InvalidProof());
         }
     }

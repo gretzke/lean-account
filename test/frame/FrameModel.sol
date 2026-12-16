@@ -5,6 +5,7 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
 import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
+import {IKeystore} from "../../src/interfaces/IKeystore.sol";
 
 /// @notice Model the EIP-8141 and EIP-7851 instructions used by the accounts. The model
 ///         runs PROOF verifiers, answers frame queries, records approvals and tracks pending delegations.
@@ -140,8 +141,8 @@ contract FrameModel {
 contract LeanAccountHarness is LeanAccount {
     FrameModel immutable MODEL;
 
-    constructor(Signer[] memory initialSigners, address frameHelper_, FrameModel model)
-        LeanAccount(initialSigners, frameHelper_)
+    constructor(Signer[] memory initialSigners, address frameHelper_, FrameModel model, IKeystore keystore_)
+        LeanAccount(initialSigners, frameHelper_, keystore_)
     {
         MODEL = model;
     }
@@ -164,8 +165,8 @@ contract LeanAccountHarness is LeanAccount {
 contract LeanAccountWith4337Harness is LeanAccountWith4337 {
     FrameModel immutable MODEL;
 
-    constructor(IEntryPoint entryPoint_, address frameHelper_, FrameModel model)
-        LeanAccountWith4337(entryPoint_, frameHelper_)
+    constructor(IEntryPoint entryPoint_, address frameHelper_, FrameModel model, IKeystore keystore_)
+        LeanAccountWith4337(entryPoint_, frameHelper_, keystore_)
     {
         MODEL = model;
     }

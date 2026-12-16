@@ -17,7 +17,7 @@ import {IERC1155Receiver} from "@openzeppelin/contracts/token/ERC1155/IERC1155Re
 
 import {IVerifier} from "../src/interfaces/IVerifier.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
-import {IPortableAccountCore, SIGNER_STORAGE} from "../src/interfaces/IPortableAccountCore.sol";
+import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
 import {IFrameVerifier} from "../src/interfaces/IFrameVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Counter, Setup} from "./utils/Setup.sol";
@@ -99,7 +99,7 @@ contract LeanAccountTest is Setup {
         // Two verifier contracts for one key are two signers: each signs alone, so nothing counts twice. AllOf
         // is where one claim must not count for two members (test/Verifiers.t.sol).
         signers[0] = _signer(new_LeanSphincsVerifier(), good);
-        assertEq(implementation.checkSigners(signers), SIGNER_STORAGE);
+        assertEq(implementation.checkSigners(signers), address(keystore));
     }
 
     function new_LeanSphincsVerifier() internal returns (IVerifier) {
@@ -588,7 +588,7 @@ contract LeanAccountTest is Setup {
         IPortableAccountCore.Signer[] memory signers = _hybridSigners(alice, key);
         // other code: LeanAccountWith4337 again, of another EntryPoint
         EntryPoint otherEntryPoint = new EntryPoint();
-        LeanAccountWith4337 other = new LeanAccountWith4337(otherEntryPoint, frameHelper);
+        LeanAccountWith4337 other = new LeanAccountWith4337(otherEntryPoint, frameHelper, keystore);
 
         PackedUserOperation memory op =
             _selfOp(account, abi.encodeCall(IPortableAccountCore.migrate, (address(other), "")));
@@ -613,7 +613,7 @@ contract LeanAccountTest is Setup {
     function test_upgrade_refusesOthersAndWhatIsNotAnImplementation() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         LeanAccountWith4337 account = _aliceAccount(key);
-        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper);
+        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper, keystore);
 
         address[3] memory callers = [address(this), address(factory), alice];
         for (uint256 i = 0; i < callers.length; i++) {
@@ -798,7 +798,8 @@ contract LeanAccountTest is Setup {
         assertEq(address(account).balance, 9.75 ether);
     }
 
-    /// Plain signature validation with no update or application only reads the signer list.
+    /// Plain signature validation with no update or application only reads the signer list, which is in the
+    /// Keystore.
     function test_plainValidationReadsTheSignersAndWritesNothing() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         LeanAccountWith4337 account = _aliceAccount(key);
@@ -808,16 +809,14 @@ contract LeanAccountTest is Setup {
         vm.record();
         assertEq(_validate(account, userOpHash, signatures), SIG_VALIDATION_SUCCESS);
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(account));
-        // four slots: the implementation of the proxy; the length of the list; the id of the one signer; its
-        // config and authenticator, which share a slot
-        uint256 slots;
-        for (uint256 i = 0; i < reads.length; i++) {
-            uint256 j = 0;
-            while (j < i && reads[j] != reads[i]) j++;
-            if (j == i) slots++;
-        }
-        assertEq(slots, 4, "slots read");
+        // in the account, one slot: the implementation of the proxy
+        assertEq(_distinct(reads), 1, "slots read in the account");
         assertEq(writes.length, 0, "writes");
+        // in the Keystore, three slots: the length of the list; the id of the one signer; its config and
+        // authenticator, which share a slot
+        (reads, writes) = vm.accesses(address(keystore));
+        assertEq(_distinct(reads), 3, "slots read in the Keystore");
+        assertEq(writes.length, 0, "writes in the Keystore");
         address[6] memory others = [
             address(implementation),
             address(ecdsaVerifier),
@@ -829,6 +828,14 @@ contract LeanAccountTest is Setup {
         for (uint256 i = 0; i < others.length; i++) {
             (reads, writes) = vm.accesses(others[i]);
             assertEq(reads.length + writes.length, 0, "storage of another contract");
+        }
+    }
+
+    function _distinct(bytes32[] memory slots) private pure returns (uint256 count) {
+        for (uint256 i = 0; i < slots.length; i++) {
+            uint256 j = 0;
+            while (j < i && slots[j] != slots[i]) j++;
+            if (j == i) count++;
         }
     }
 

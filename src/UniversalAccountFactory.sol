@@ -4,6 +4,7 @@ pragma solidity ^0.8.28;
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 import {LeanAccount} from "./LeanAccount.sol";
+import {IKeystore} from "./interfaces/IKeystore.sol";
 import {IPortableAccountCore as Core} from "./interfaces/IPortableAccountCore.sol";
 
 /// @notice Creates portable accounts at the same address on chains with matching deployments.
@@ -15,8 +16,8 @@ contract UniversalAccountFactory {
 
     event AccountCreated(address indexed account);
 
-    constructor(address frameHelper) {
-        initialImplementation = new LeanAccount(new Core.Signer[](0), frameHelper);
+    constructor(address frameHelper, IKeystore keystore) {
+        initialImplementation = new LeanAccount(new Core.Signer[](0), frameHelper, keystore);
         PROXY_HASH = keccak256(
             abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(initialImplementation), ""))
         );

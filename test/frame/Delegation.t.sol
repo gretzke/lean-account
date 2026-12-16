@@ -6,6 +6,7 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
+import {IKeystore} from "../../src/interfaces/IKeystore.sol";
 import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
@@ -16,9 +17,6 @@ import {FrameSetup} from "./FrameSetup.sol";
 /// proposed 7851 redelegations. It does not implement ECDSA-disabled transaction validation.
 contract DelegationTest is FrameSetup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
-
-    /// keccak256(abi.encode(uint256(keccak256("leanaccount.storage.LeanAccount")) - 1)) & ~bytes32(uint256(0xff))
-    bytes32 constant LAYOUT_SLOT = 0x5c08e982f7811d8b28e0836222868ad6f68ac86c2eb628c4952fc30085a29b00;
 
     /// Alice's EOA.
     LeanAccountWith4337 account;
@@ -72,8 +70,8 @@ contract DelegationTest is FrameSetup {
         _delegate(address(implementation));
         assertEq(account.signers().length, 0);
 
-        vm.expectEmit(alice);
-        emit IPortableAccountCore.SignerAdded(signers[0].id, address(allOf), 0);
+        vm.expectEmit(address(keystore));
+        emit IKeystore.SignerAdded(alice, signers[0].id, address(allOf), 0);
         vm.prank(alice, alice);
         account.initialize4337(signers);
         _assertSigners(account, signers);
@@ -118,32 +116,34 @@ contract DelegationTest is FrameSetup {
         _assertSigners(proxy, signers);
     }
 
-    /// The signers are at a location of their own in the EOA's storage (ERC-7201), away from what other code the
-    /// EOA delegates to may keep.
-    function test_theSignersAreAtTheirOwnLocation() public {
-        assertEq(
-            LAYOUT_SLOT,
-            keccak256(abi.encode(uint256(keccak256("leanaccount.storage.LeanAccount")) - 1)) & ~bytes32(uint256(0xff))
-        );
+    /// The signers are in the Keystore, at slots that ERC-7562 associates with the account: each one is
+    /// keccak256(account || x) + n. The EOA's own storage stays empty.
+    function test_theSignersAreInTheKeystore() public {
         _delegate(address(implementation));
         LeanSphincsSigner.Key memory key = _key("alice");
         vm.record();
         _initialize(key);
         (, bytes32[] memory writes) = vm.accesses(alice);
-        uint256 first = uint256(keccak256(abi.encode(LAYOUT_SLOT)));
+        assertEq(writes.length, 0, "a write in the account");
+
+        // the number of signers and the update nonce, in one slot
+        bytes32 state = keccak256(abi.encode(alice, uint256(0)));
+        // the first signer: its id, then its config and authenticator
+        uint256 first = uint256(keccak256(abi.encode(alice, keccak256(abi.encode(uint256(0), uint256(1))))));
+        (, writes) = vm.accesses(address(keystore));
+        assertGt(writes.length, 0, "no write in the Keystore");
         for (uint256 i = 0; i < writes.length; i++) {
-            // the length of the list; the two slots of the one signer
             assertTrue(
-                writes[i] == LAYOUT_SLOT || uint256(writes[i]) == first || uint256(writes[i]) == first + 1,
+                writes[i] == state || uint256(writes[i]) == first || uint256(writes[i]) == first + 1,
                 "a write elsewhere"
             );
         }
-        assertEq(uint256(vm.load(alice, LAYOUT_SLOT)), 1, "one signer");
+        assertEq(uint256(vm.load(address(keystore), state)), 1, "one signer, update nonce zero");
         // The id fills the first slot. In the second, the config is the low 12 bytes and the authenticator the
         // 20 bytes above them.
-        assertEq(vm.load(alice, bytes32(first)), _signersOf(key)[0].id);
-        assertEq(vm.load(alice, bytes32(first + 1)), bytes32(uint256(uint160(address(allOf))) << 96));
-        assertEq(vm.load(alice, 0), 0);
+        assertEq(vm.load(address(keystore), bytes32(first)), _signersOf(key)[0].id);
+        assertEq(vm.load(address(keystore), bytes32(first + 1)), bytes32(uint256(uint160(address(allOf))) << 96));
+        assertEq(account.keystore(), address(keystore));
     }
 
     /// An EOA has no proxy to upgrade: it changes its code by delegating again.
@@ -227,7 +227,7 @@ contract DelegationTest is FrameSetup {
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, leanSphincsProof, keccak256(_publicKey(key))));
 
         // later, other code for the account
-        LeanAccountWith4337Harness other = new LeanAccountWith4337Harness(entryPoint, frameHelper, model);
+        LeanAccountWith4337Harness other = new LeanAccountWith4337Harness(entryPoint, frameHelper, model, keystore);
         _approved(false, key);
         vm.expectEmit(alice);
         emit IPortableAccountCore.Migrated(address(other));

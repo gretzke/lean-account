@@ -12,7 +12,7 @@ import {FrameDeployment} from "./DeployFrames.s.sol";
 
 address constant ENTRY_POINT_V09 = 0x433709009B8330FDa32311DF1C2AFA402eD8D009;
 
-/// Deploys the default verifiers, UniversalAccountFactory and its LeanAccount.
+/// Deploys the default verifiers, the Keystore, UniversalAccountFactory and its LeanAccount.
 /// Also deploys LeanAccountWith4337 when EntryPoint v0.9 is present.
 /// Reruns reuse existing deployments. No Frame instructions are needed.
 ///
@@ -37,11 +37,14 @@ contract Deploy is FrameDeployment {
     function run() external returns (address factory, address account, address accountWith4337) {
         deployVerifiers();
         address frameHelper;
-        (factory, account, frameHelper) = _deployFrames();
+        address keystore;
+        (factory, account, frameHelper, keystore) = _deployFrames();
         if (ENTRY_POINT_V09.code.length != 0) {
             vm.startBroadcast();
             accountWith4337 = _create2(
-                abi.encodePacked(type(LeanAccountWith4337).creationCode, abi.encode(ENTRY_POINT_V09, frameHelper))
+                abi.encodePacked(
+                    type(LeanAccountWith4337).creationCode, abi.encode(ENTRY_POINT_V09, frameHelper, keystore)
+                )
             );
             vm.stopBroadcast();
         }

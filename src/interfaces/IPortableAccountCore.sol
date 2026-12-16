@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-// ERC-7201 namespace shared by the bootloader, deployed proxies and delegated EOAs.
-// keccak256(abi.encode(uint256(keccak256("leanaccount.storage.LeanAccount")) - 1)) & ~bytes32(uint256(0xff))
-bytes32 constant SIGNER_STORAGE = 0x5c08e982f7811d8b28e0836222868ad6f68ac86c2eb628c4952fc30085a29b00;
-
 /// @notice One ordered, nonempty list of keys. Each key controls the account on its own. A policy over several
 ///         keys, such as "all of them", is an authenticator that holds them as one key (see AllOf).
-///         The list lives at the account address and survives migration, including any prior rotations.
+///         The list lives in the Keystore, under the address of the account. It survives migration, including
+///         any prior rotations.
 interface IPortableAccountCore {
     /// @notice One key. `authenticator` is the verifier contract that checks its signatures, and `id` names the
     ///         key under that contract: an address in a word, or the hash of a public key or of a key set.
@@ -19,17 +16,10 @@ interface IPortableAccountCore {
         address authenticator;
     }
 
-    /// @custom:storage-location erc7201:leanaccount.storage.LeanAccount
-    struct Layout {
-        Signer[] signers;
-        uint256 updateNonce;
-    }
-
-    event SignerAdded(bytes32 indexed id, address indexed authenticator, bytes12 config);
-    event SignerRemoved(bytes32 indexed id, address indexed authenticator, bytes12 config);
     event Migrated(address indexed implementation);
 
     error AlreadyInitialized();
+    error NoKeystore();
     error NoSigners();
     error NotAVerifier(address authenticator);
     error InvalidKey(address authenticator, bytes32 id);
@@ -40,10 +30,15 @@ interface IPortableAccountCore {
     error SignersChanged();
     error UpdateNonceChanged();
 
+    /// @notice The Keystore that holds the keys of this account. See IKeystore.
+    function keystore() external view returns (address);
+
+    /// @notice The list the Keystore holds for this account.
     function signers() external view returns (Signer[] memory);
 
-    /// @notice Starts at zero after initialization. Each rotation and each migration adds one.
-    ///         Independent of the transport's transaction or UserOperation nonce.
+    /// @notice Starts at zero after initialization. Each rotation and each migration adds one. It is the
+    ///         Keystore's count for this account, independent of the transport's transaction or UserOperation
+    ///         nonce.
     function updateNonce() external view returns (uint256);
 
     /// @notice Run the destination's optional setup and switch code in one operation.

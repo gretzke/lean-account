@@ -2,8 +2,8 @@
 pragma solidity ^0.8.28;
 
 import {TokenCallbackHandler} from "account-abstraction/accounts/callback/TokenCallbackHandler.sol";
+import {IKeystore} from "./interfaces/IKeystore.sol";
 import {IPortableImplementation} from "./interfaces/IPortableImplementation.sol";
-import {SIGNER_STORAGE} from "./interfaces/IPortableAccountCore.sol";
 import {PortableAccountCore} from "./PortableAccountCore.sol";
 import {FrameCode} from "./libraries/FrameCode.sol";
 import {IFrameVerifier} from "./interfaces/IFrameVerifier.sol";
@@ -27,7 +27,7 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
     error NothingToApprove();
     error UpdateFailed();
 
-    constructor(address frameHelper_) {
+    constructor(address frameHelper_, IKeystore keystore_) PortableAccountCore(keystore_) {
         require(frameHelper_.codehash == keccak256(FrameCode.FRAME_HELPER_RUNTIME), FrameInstructionFailed());
         frameHelper = frameHelper_;
     }
@@ -37,7 +37,7 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
     function initialize(Signer[] calldata initial, bytes[] calldata data) external onlySelf {
         _requireUninitialized();
         require(_isDelegated(), NotPortableAccount());
-        _setFrameSigners(initial, data);
+        _setFrameSigners(new Signer[](0), initial, data);
     }
 
     /// @notice Replace the signer list in a self-call of a frame transaction, which one current signer has
@@ -71,10 +71,10 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         );
     }
 
-    function checkSigners(Signer[] calldata current) external view returns (bytes32) {
+    function checkSigners(Signer[] calldata current) external view returns (address) {
         require(address(this) == IMPLEMENTATION, NotPortableAccount());
         _checkSigners(current);
-        return SIGNER_STORAGE;
+        return address(KEYSTORE);
     }
 
     function _authorizeMigration() internal virtual override onlySelf {
@@ -88,7 +88,7 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
     ///         needs to name them: nothing for a single key, the members for AllOf.
     function verifyFrame(uint256 signer, bytes calldata data) external {
         require(msg.sender == FRAME_ENTRY_POINT, NotFrameEntryPoint());
-        Signer[] storage list = _signers();
+        Signer[] memory list = _signers();
         require(signer < list.length, NoSigners());
         _requireClaims(list[signer], data, _sigHash());
         _approveFrame();
@@ -150,10 +150,9 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         require(answered && signer.id != 0 && signer.config == 0, InvalidKey(signer.authenticator, signer.id));
     }
 
-    function _isSigner(Signer memory signer) internal view returns (bool) {
-        Signer[] storage current = _signers();
+    function _isSigner(Signer[] memory current, Signer memory signer) internal pure returns (bool) {
         for (uint256 i; i < current.length; ++i) {
-            Signer storage other = current[i];
+            Signer memory other = current[i];
             if (other.id == signer.id && other.authenticator == signer.authenticator && other.config == signer.config) {
                 return true;
             }
@@ -163,16 +162,18 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
 
     /// @dev An uninitialized proxy has no list to rotate: its address still commits to the initial one.
     function _rotate(Signer[] calldata list, bytes[] calldata data) private {
-        require(_signers().length != 0, NoSigners());
-        _setFrameSigners(list, data);
+        Signer[] memory current = _signers();
+        require(current.length != 0, NoSigners());
+        _setFrameSigners(current, list, data);
     }
 
-    function _setFrameSigners(Signer[] calldata list, bytes[] calldata data) internal {
+    /// @dev `current` is the list the Keystore holds now. A signer that is in it stays without a proof.
+    function _setFrameSigners(Signer[] memory current, Signer[] calldata list, bytes[] calldata data) internal {
         _checkSigners(list);
         require(data.length == list.length, InvalidData());
         bytes32 sigHash = _sigHash();
         for (uint256 i; i < list.length; ++i) {
-            if (!_isSigner(list[i])) _requireClaims(list[i], data[i], sigHash);
+            if (!_isSigner(current, list[i])) _requireClaims(list[i], data[i], sigHash);
         }
         _replaceSigners(list);
     }

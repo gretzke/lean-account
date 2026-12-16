@@ -10,7 +10,7 @@ library DefaultVerifiers {
     IVerifier internal constant ECDSA = IVerifier(0x8A6D9307693b0eDF1F5338FD879D23b733CD8408);
     IVerifier internal constant LEAN_SPHINCS = IVerifier(0x2f15aD84cff3598fd4B4Ff4a8bEffbF110DF918a);
     address internal constant LEAN_SPHINCS_EVM = 0x385d97C2528f33Dd0b069Ef7b48201AcF932EFf5;
-    IVerifier internal constant ALL_OF = IVerifier(0x83d1e77c2dDFB51B4a29ac5362953f81d7cdD07a);
+    IVerifier internal constant ALL_OF = IVerifier(0x5cb2dE8f1a2cA093d3C3F3276d86AC8454bDDb12);
 
     error UnexpectedVerifierCode(address verifier);
 
@@ -57,7 +57,7 @@ library DefaultVerifiers {
     }
 
     function checkAllOf() internal view {
-        _check(address(ALL_OF), 0xc8fedfa8ba0ecb6723bb629c032c3febb3a04455697b74ea7ad2d45071e3c47d);
+        _check(address(ALL_OF), 0x3326ea58e3dd49c53c44f727d59aa8c8b16a69d87659640212551b515617c178);
     }
 
     function checkEcdsa() internal view {

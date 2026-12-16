@@ -605,7 +605,7 @@ contract FramesTest is FrameSetup {
     function test_theAccountRejectsAnUnrecognizedHelper() public {
         address otherHelper = address(new AcceptsEverything());
         vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
-        new LeanAccountWith4337(entryPoint, otherHelper);
+        new LeanAccountWith4337(entryPoint, otherHelper, keystore);
     }
 
     /// Trap any TLOAD or TSTORE in the dual wallet while validating a Frame. These

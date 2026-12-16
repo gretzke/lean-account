@@ -29,7 +29,7 @@ abstract contract FrameSetup is Setup {
         vm.setEvmVersion("prague");
         model = new FrameModel();
         vm.etch(SECP256K1_VERIFIER, address(new Secp256k1VerifierModel()).code);
-        frameCode = new LeanAccountWith4337Harness(entryPoint, frameHelper, model);
+        frameCode = new LeanAccountWith4337Harness(entryPoint, frameHelper, model, keystore);
         aliceBytes = abi.encodePacked(alice);
         aliceWord = bytes32(uint256(uint160(alice)));
     }
