@@ -5,7 +5,7 @@ import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeab
 import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
-import {IVerifier} from "../../src/interfaces/IVerifier.sol";
+import {IAuthenticator} from "../../src/interfaces/IAuthenticator.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IKeystore} from "../../src/interfaces/IKeystore.sol";
 import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
@@ -209,7 +209,7 @@ contract FrameOnlyTest is FrameSetup {
         PackedUserOperation memory op = _pay(carterAccount, 1 ether);
         assertEq(op.sender, carter);
         assertEq(op.initCode.length, 0);
-        op.signature = _by(0, _sphincs(key, entryPoint.getUserOpHash(op)));
+        op.signature = _by(leanSphincsVerifier, _sphincs(key, entryPoint.getUserOpHash(op)));
         _handle(op);
         assertEq(recipient.balance, 1 ether);
 
@@ -245,13 +245,13 @@ contract FrameOnlyTest is FrameSetup {
 
         sigHash = _begin(alice);
         _proveEcdsa(aliceKey, 0, sigHash);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, 1, "", _missing(0, proofVerifier, thirdKey));
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, thirdKey, "", _missing(0, proofVerifier, thirdKey));
         _verify(alice, APPROVE_EXECUTION_AND_PAYMENT);
 
         _begin(alice);
         model.proofFrame(proofVerifier, thirdKey, 0, "");
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
-        _verify(alice, APPROVE_EXECUTION_AND_PAYMENT, 1, "");
+        _verify(alice, APPROVE_EXECUTION_AND_PAYMENT, thirdKey, "");
     }
 
     // ------------------------------------------------------------------ what initialize refuses
@@ -414,10 +414,10 @@ contract FrameOnlyTest is FrameSetup {
         model.verifyFrame(APPROVE_EXECUTION_AND_PAYMENT);
         bytes memory members = _members(alice, key);
         vm.expectRevert(LeanAccountBase.NotFrameEntryPoint.selector);
-        account.verifyFrame(0, members);
+        account.verifyFrame(keccak256(members), members);
         vm.prank(alice);
         vm.expectRevert(LeanAccountBase.NotFrameEntryPoint.selector);
-        account.verifyFrame(0, members);
+        account.verifyFrame(keccak256(members), members);
     }
 
     function test_verifyFrame_withoutSignersOrFlags() public {

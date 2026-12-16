@@ -45,6 +45,13 @@ abstract contract PortableAccountCore is IPortableAccountCore {
         return KEYSTORE.signers(address(this));
     }
 
+    /// @dev Whether one key of this account signed `hash`. `signature` is authenticator (20 bytes) || data.
+    ///      A key with a `config` this code does not define never signs.
+    function _signed(bytes32 hash, bytes calldata signature) internal view returns (bool) {
+        (bytes32 id, bytes12 config) = KEYSTORE.authenticate(address(this), hash, signature);
+        return id != 0 && config == 0;
+    }
+
     function _requireUninitialized() internal view {
         require(address(this) != IMPLEMENTATION && _signers().length == 0, AlreadyInitialized());
     }

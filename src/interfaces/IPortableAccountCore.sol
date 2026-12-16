@@ -3,13 +3,14 @@ pragma solidity ^0.8.28;
 
 /// @notice One ordered, nonempty list of keys. Each key controls the account on its own. A policy over several
 ///         keys, such as "all of them", is an authenticator that holds them as one key (see AllOf).
-///         The list lives in the Keystore, under the address of the account. It survives migration, including
-///         any prior rotations.
+///         The keys live in the Keystore as rows, under the address of the account. They survive migration,
+///         including any prior rotations.
 interface IPortableAccountCore {
-    /// @notice One key. `authenticator` is the verifier contract that checks its signatures, and `id` names the
-    ///         key under that contract: an address in a word, or the hash of a public key or of a key set.
-    ///         `config` is 12 bytes for the account to read. The accounts here define no value for it and
-    ///         accept only zero.
+    /// @notice One key, which is one row of the Keystore: id | config | authenticator. `authenticator` is the
+    ///         contract that checks its signatures (see IAuthenticator), and `id` is what that contract
+    ///         answers for the key: an address in a word, or the hash of a public key or of a key set. An
+    ///         account has one key for an id. `config` is 12 bytes for the account to read. The accounts
+    ///         here define no value for it and accept only zero.
     struct Signer {
         bytes32 id;
         bytes12 config;

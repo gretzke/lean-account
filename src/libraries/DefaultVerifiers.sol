@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {IVerifier} from "../interfaces/IVerifier.sol";
+import {IAuthenticator} from "../interfaces/IAuthenticator.sol";
 import {IPortableAccountCore as Core} from "../interfaces/IPortableAccountCore.sol";
 
 /// @dev Zero-salt CREATE2 deployments from script/Deploy.s.sol. These are EVM contracts.
 ///      The leanSPHINCS adapter's runtime also commits to its EVM and native verifier addresses.
 library DefaultVerifiers {
-    IVerifier internal constant ECDSA = IVerifier(0x8A6D9307693b0eDF1F5338FD879D23b733CD8408);
-    IVerifier internal constant LEAN_SPHINCS = IVerifier(0x2f15aD84cff3598fd4B4Ff4a8bEffbF110DF918a);
+    IAuthenticator internal constant ECDSA = IAuthenticator(0xCF749998F23C183CB4718cA715aF6639a9Bb9B40);
+    IAuthenticator internal constant LEAN_SPHINCS = IAuthenticator(0xE50039Cc8b9e6fe6D48F6e053DB6517e03a6717c);
     address internal constant LEAN_SPHINCS_EVM = 0x385d97C2528f33Dd0b069Ef7b48201AcF932EFf5;
-    IVerifier internal constant ALL_OF = IVerifier(0x5cb2dE8f1a2cA093d3C3F3276d86AC8454bDDb12);
+    IAuthenticator internal constant ALL_OF = IAuthenticator(0xa4f9b2c0a39dC719814dE64a9389fd90eAe96F4e);
 
     error UnexpectedVerifierCode(address verifier);
 
@@ -45,8 +45,8 @@ library DefaultVerifiers {
         return _checked(LEAN_SPHINCS, root == 0 ? bytes32(0) : keccak256(abi.encodePacked(seed, root)));
     }
 
-    function _checked(IVerifier verifier, bytes32 id) private view returns (Core.Signer memory) {
-        require(verifier.isKey(abi.encodePacked(id)), Core.InvalidKey(address(verifier), id));
+    function _checked(IAuthenticator verifier, bytes32 id) private pure returns (Core.Signer memory) {
+        require(id != 0, Core.InvalidKey(address(verifier), id));
         return Core.Signer(id, 0, address(verifier));
     }
 
@@ -57,15 +57,15 @@ library DefaultVerifiers {
     }
 
     function checkAllOf() internal view {
-        _check(address(ALL_OF), 0x3326ea58e3dd49c53c44f727d59aa8c8b16a69d87659640212551b515617c178);
+        _check(address(ALL_OF), 0x635f019b0c6c02f2856d33ce70dbaf9c5a2bcb3dd3421a407b35b37f5a39df5d);
     }
 
     function checkEcdsa() internal view {
-        _check(address(ECDSA), 0x596afcc16456c8f593f3fca8df6e913f5efaf137cc95922db659b715ce8cb564);
+        _check(address(ECDSA), 0xaf7c20a18eac345b2a77ffa44d973f99c7f78a035682e6ae1c9a7fa22205d185);
     }
 
     function checkLeanSphincs() internal view {
-        _check(address(LEAN_SPHINCS), 0xffe2da611c009743f4f08429708e52f4329737a37b7d0f772efc32562c1f1f30);
+        _check(address(LEAN_SPHINCS), 0xe08991ef559a30aaad63cf5ac000169789f8489782f01821c6216d411b9a7aa4);
         _check(LEAN_SPHINCS_EVM, 0x28f81569257ca8e2e8f37bf63a4c6e4e92aa00bacdadf6b932650fdc2c8e5125);
     }
 

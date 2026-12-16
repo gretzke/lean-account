@@ -6,7 +6,6 @@ import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.s
 import {IKeystore} from "./interfaces/IKeystore.sol";
 import {IUniversalAccountFactory} from "./interfaces/IUniversalAccountFactory.sol";
 import {LeanAccountBase} from "./LeanAccountBase.sol";
-import {SignerValidation} from "./libraries/SignerValidation.sol";
 
 /// @notice Frames account with signer rotation. The factory uses it as the initial implementation of every proxy.
 ///         A standalone deployment with initial signers has fixed code. An empty list creates an implementation
@@ -64,6 +63,7 @@ contract LeanAccount is LeanAccountBase {
     }
 
     /// @notice The same authorization works at creation or on a previously deployed bootloader proxy.
+    ///         `signature` is authenticator (20 bytes) || data, from one signer of the list.
     function migrateSigned(address target, bytes calldata initData, uint256 deadline, bytes calldata signature)
         external
     {
@@ -71,7 +71,7 @@ contract LeanAccount is LeanAccountBase {
         Signer[] memory current = _signers();
         _requireInitial(current);
         bytes32 hash = migrationHash(address(this), target, initData, deadline);
-        require(SignerValidation.validate(current, signature, hash) == 0, InvalidAuthorization());
+        require(_signed(hash, signature), InvalidAuthorization());
         // Setup sees the account itself as caller, regardless of who submitted the authorization.
         this.migrate(target, initData);
     }

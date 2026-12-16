@@ -111,13 +111,19 @@ abstract contract FrameSetup is Setup {
         return members;
     }
 
-    /// The VERIFY frame of `account`, with these flags, by its first signer.
-    function _verify(address account, uint256 flags) internal {
-        _verify(account, flags, 0, _dataOf(account));
+    /// The id of the first signer of `account`, or zero for an account without signers.
+    function _idOf(address account) internal view returns (bytes32) {
+        IPortableAccountCore.Signer[] memory list = IPortableAccountCore(account).signers();
+        return list.length == 0 ? bytes32(0) : list[0].id;
     }
 
-    /// The VERIFY frame of `account`, with these flags, by the signer at `signer`.
-    function _verify(address account, uint256 flags, uint256 signer, bytes memory data) internal {
+    /// The VERIFY frame of `account`, with these flags, by its first signer.
+    function _verify(address account, uint256 flags) internal {
+        _verify(account, flags, _idOf(account), _dataOf(account));
+    }
+
+    /// The VERIFY frame of `account`, with these flags, by the signer with the id `signer`.
+    function _verify(address account, uint256 flags, bytes32 signer, bytes memory data) internal {
         model.verifyFrame(flags);
         vm.prank(FRAME_ENTRY_POINT);
         LeanAccount(payable(account)).verifyFrame(signer, data);
@@ -125,10 +131,10 @@ abstract contract FrameSetup is Setup {
 
     /// The VERIFY frame of `account` reverts: the transaction is invalid.
     function _verifyReverts(address account, uint256 flags, bytes memory err) internal {
-        _verifyReverts(account, flags, 0, _dataOf(account), err);
+        _verifyReverts(account, flags, _idOf(account), _dataOf(account), err);
     }
 
-    function _verifyReverts(address account, uint256 flags, uint256 signer, bytes memory data, bytes memory err)
+    function _verifyReverts(address account, uint256 flags, bytes32 signer, bytes memory data, bytes memory err)
         internal
     {
         model.verifyFrame(flags);

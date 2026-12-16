@@ -8,7 +8,7 @@ import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 
 import {Deploy, ENTRY_POINT_V09} from "../../script/Deploy.s.sol";
-import {IVerifier} from "../../src/interfaces/IVerifier.sol";
+import {IAuthenticator} from "../../src/interfaces/IAuthenticator.sol";
 import {Keystore} from "../../src/Keystore.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
@@ -48,9 +48,9 @@ abstract contract Setup is Test {
     address internal frameHelper;
     /// The one Keystore of the tests, which holds the keys of every account.
     Keystore keystore;
-    IVerifier leanSphincsVerifier;
-    IVerifier ecdsaVerifier;
-    IVerifier allOf;
+    IAuthenticator leanSphincsVerifier;
+    IAuthenticator ecdsaVerifier;
+    IAuthenticator allOf;
     LeanAccountWith4337 implementation;
     UniversalAccountFactory factory;
     LeanAccount initialImplementation;
@@ -113,13 +113,14 @@ abstract contract Setup is Test {
         return abi.encodePacked(_publicKey(key), key.sign(hash, 0));
     }
 
-    /// The `signature` of a user operation: the index of the signer that signs, then its signature.
-    function _by(uint256 signer, bytes memory signature) internal pure returns (bytes memory) {
-        return abi.encodePacked(uint8(signer), signature);
+    /// The `signature` of a user operation: the authenticator of the signer that signs, then what that
+    /// authenticator takes.
+    function _by(IAuthenticator authenticator, bytes memory data) internal pure returns (bytes memory) {
+        return abi.encodePacked(address(authenticator), data);
     }
 
     /// One member of an AllOf signer.
-    function _member(IVerifier verifier, bytes memory key) internal pure returns (bytes memory) {
+    function _member(IAuthenticator verifier, bytes memory key) internal pure returns (bytes memory) {
         return abi.encodePacked(address(verifier), _id(key));
     }
 
@@ -153,10 +154,10 @@ abstract contract Setup is Test {
         view
         returns (bytes memory)
     {
-        return _by(0, _hybridProof(ecdsaKey, key, hash));
+        return _by(allOf, _hybridProof(ecdsaKey, key, hash));
     }
 
-    /// The same without the signer's index: a proof of possession of that signer.
+    /// The same without the authenticator in front: a proof of possession of that signer.
     function _hybridProof(uint256 ecdsaKey, LeanSphincsSigner.Key memory key, bytes32 hash)
         internal
         view
@@ -208,7 +209,11 @@ abstract contract Setup is Test {
     }
 
     /// A single key as a signer. `key` is what the tests hold of it: see _id.
-    function _signer(IVerifier verifier, bytes memory key) internal pure returns (IPortableAccountCore.Signer memory) {
+    function _signer(IAuthenticator verifier, bytes memory key)
+        internal
+        pure
+        returns (IPortableAccountCore.Signer memory)
+    {
         return IPortableAccountCore.Signer({id: _id(key), config: 0, authenticator: address(verifier)});
     }
 

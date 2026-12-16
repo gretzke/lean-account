@@ -277,11 +277,11 @@ contract FrameBootloaderTest is FrameSetup {
         vm.prank(FRAME_ENTRY_POINT);
         vm.expectRevert(invalid);
         LeanAccount(payable(sender)).verifyInitialFrame(initial, 0, members);
-        _verifyReverts(sender, APPROVE_EXECUTION_AND_PAYMENT, 0, members, invalid);
+        _verifyReverts(sender, APPROVE_EXECUTION_AND_PAYMENT, initial[0].id, members, invalid);
         assertFalse(model.senderApproved());
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
         LeanAccount(payable(sender))
-            .migrateSigned(address(frames), "", deadline, _by(0, _allOf(members, _pack(signature, signature))));
+            .migrateSigned(address(frames), "", deadline, _by(allOf, _allOf(members, _pack(signature, signature))));
         assertEq(LeanAccount(payable(sender)).implementation(), address(initialImplementation));
     }
 
@@ -413,13 +413,13 @@ contract FrameBootloaderTest is FrameSetup {
         assertEq(account.updateNonce(), 2);
         _assertSigners(account, current);
         PackedUserOperation memory op = _pay(account, 1 ether);
-        op.signature = _by(0, _sphincs(key, entryPoint.getUserOpHash(op)));
+        op.signature = _by(leanSphincsVerifier, _sphincs(key, entryPoint.getUserOpHash(op)));
         _handle(op);
         assertEq(recipient.balance, 1 ether);
 
         // Returning to the initial implementation must not revive the initial signer policy.
         op = _op(sender, "", abi.encodeCall(Core.migrate, (address(initialImplementation), "")));
-        op.signature = _by(0, _sphincs(key, entryPoint.getUserOpHash(op)));
+        op.signature = _by(leanSphincsVerifier, _sphincs(key, entryPoint.getUserOpHash(op)));
         _handle(op);
         assertEq(account.implementation(), address(initialImplementation));
         assertEq(account.updateNonce(), 3);

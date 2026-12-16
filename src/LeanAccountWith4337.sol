@@ -9,12 +9,12 @@ import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/Messa
 import {TransientSlot} from "@openzeppelin/contracts/utils/TransientSlot.sol";
 import {IExecution4337} from "./interfaces/IExecution4337.sol";
 import {IKeystore} from "./interfaces/IKeystore.sol";
-import {IVerifier} from "./interfaces/IVerifier.sol";
 import {LeanAccountBase} from "./LeanAccountBase.sol";
 import {SignerValidation} from "./libraries/SignerValidation.sol";
 
 /// @notice A Frames account with an additional ERC-4337 entry point. Both paths use the same signer list.
-///         A UserOperation signature is the index of one signer on one byte, then that signer's signature.
+///         A UserOperation signature is the authenticator of one signer on 20 bytes, then what that
+///         authenticator takes. The Keystore finds the signer.
 contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
     using TransientSlot for *;
 
@@ -170,14 +170,6 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
         }
     }
 
-    function _checkKey(Signer memory signer) internal view override {
-        super._checkKey(signer);
-        require(
-            IVerifier(signer.authenticator).isKey(abi.encodePacked(signer.id)),
-            InvalidKey(signer.authenticator, signer.id)
-        );
-    }
-
     function _authorizeMigration() internal override {
         if (msg.sender != address(ENTRY_POINT)) super._authorizeMigration();
     }
@@ -208,7 +200,7 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
         return MessageHashUtils.toTypedDataHash(domain, message);
     }
 
-    /// @dev BL01 || uint32(update.length) || update || signer index || signature.
+    /// @dev BL01 || uint32(update.length) || update || authenticator || data.
     ///      Authenticate every byte before decoding the optional rotation or writing any state.
     function _validateSignature(PackedUserOperation calldata op, bytes32 userOpHash)
         internal
@@ -216,16 +208,15 @@ contract LeanAccountWith4337 is LeanAccountBase, BaseAccount, IExecution4337 {
         returns (uint256)
     {
         bytes calldata sig = op.signature;
-        Signer[] memory current = _signers();
         if (sig.length >= 4 && bytes4(sig[:4]) == UPDATE_VERSION) {
             if (sig.length < 8) return 1;
             uint256 end = 8 + uint256(uint32(bytes4(sig[4:8])));
             if (end < 28 || end > sig.length) return 1;
             bytes calldata update = sig[8:end];
-            bytes32 digest = validationUpdateHash(address(this), updateNonce(), current, userOpHash, update);
-            if (SignerValidation.validate(current, sig[end:], digest) != 0) return 1;
+            bytes32 digest = validationUpdateHash(address(this), updateNonce(), _signers(), userOpHash, update);
+            if (!_signed(digest, sig[end:])) return 1;
             _applyUpdate(update, op.callData);
-        } else if (SignerValidation.validate(current, sig, userOpHash) != 0) {
+        } else if (!_signed(userOpHash, sig)) {
             return 1;
         }
         // EntryPoint validates the entire bundle before executing any calls. A later update

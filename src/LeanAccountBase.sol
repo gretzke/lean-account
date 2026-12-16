@@ -83,14 +83,15 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         if (_isDelegated()) _sigHash();
     }
 
-    /// @notice Approve execution, payment, or both, as requested by the current frame. `signer` is the index
-    ///         of the one signer whose claims the transaction proves, and `data` is what its authenticator
-    ///         needs to name them: nothing for a single key, the members for AllOf.
-    function verifyFrame(uint256 signer, bytes calldata data) external {
+    /// @notice Approve execution, payment, or both, as requested by the current frame. `id` is the id of the
+    ///         one signer whose claims the transaction proves, and `data` is what its authenticator needs to
+    ///         name them: nothing for a single key, the members for AllOf.
+    /// @dev It reads one slot of the Keystore: the row of that signer.
+    function verifyFrame(bytes32 id, bytes calldata data) external {
         require(msg.sender == FRAME_ENTRY_POINT, NotFrameEntryPoint());
-        Signer[] memory list = _signers();
-        require(signer < list.length, NoSigners());
-        _requireClaims(list[signer], data, _sigHash());
+        (bytes12 config, address authenticator) = KEYSTORE.signer(address(this), id);
+        require(authenticator != address(0), NoSigners());
+        _requireClaims(Signer(id, config, authenticator), data, _sigHash());
         _approveFrame();
     }
 
@@ -132,11 +133,9 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         for (uint256 i; i < list.length; ++i) {
             Signer memory signer = list[i];
             _checkKey(signer);
+            // The Keystore files a row under the id, so an account has one key for an id.
             for (uint256 j; j < i; ++j) {
-                require(
-                    signer.authenticator != list[j].authenticator || signer.id != list[j].id,
-                    DuplicateSigner(signer.authenticator, signer.id)
-                );
+                require(signer.id != list[j].id, DuplicateSigner(signer.authenticator, signer.id));
             }
         }
     }

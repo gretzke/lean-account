@@ -67,10 +67,7 @@ contract UniversalAccountFactory {
             require(signer.authenticator.code.length != 0, Core.NotAVerifier(signer.authenticator));
             require(signer.id != 0, Core.InvalidKey(signer.authenticator, signer.id));
             for (uint256 j; j < i; ++j) {
-                require(
-                    signer.authenticator != initial[j].authenticator || signer.id != initial[j].id,
-                    Core.DuplicateSigner(signer.authenticator, signer.id)
-                );
+                require(signer.id != initial[j].id, Core.DuplicateSigner(signer.authenticator, signer.id));
             }
         }
         return keccak256(abi.encode(initial));

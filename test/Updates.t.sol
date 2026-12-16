@@ -45,7 +45,7 @@ contract UpdatesTest is Setup {
 
         LeanAccount target = new LeanAccount(new IPortableAccountCore.Signer[](0), frameHelper, keystore);
         op = _op(proxy, "", abi.encodeCall(IPortableAccountCore.migrate, (address(target), "")));
-        op.signature = _by(0, _sphincs(key, entryPoint.getUserOpHash(op)));
+        op.signature = _by(leanSphincsVerifier, _sphincs(key, entryPoint.getUserOpHash(op)));
         _handle(op);
         assertEq(account.implementation(), address(target));
         assertEq(account.updateNonce(), 3);
@@ -66,7 +66,7 @@ contract UpdatesTest is Setup {
 
         bytes32 hash = entryPoint.getUserOpHash(op);
         // One member of the current signer is not that signer.
-        op.signature = _by(0, _allOf(_members(alice, key), _pack(_ecdsa(aliceKey, hash))));
+        op.signature = _by(allOf, _allOf(_members(alice, key), _pack(_ecdsa(aliceKey, hash))));
         _expectFailedOp("AA24 signature error");
         _handle(op);
         op.signature = _hybrid(aliceKey, key, hash);
@@ -81,7 +81,7 @@ contract UpdatesTest is Setup {
         assertEq(account.implementation(), address(target));
         _assertSigners(account, next);
         op = _pay(account, 1 ether);
-        op.signature = _by(0, _ecdsa(bobKey, entryPoint.getUserOpHash(op)));
+        op.signature = _by(ecdsaVerifier, _ecdsa(bobKey, entryPoint.getUserOpHash(op)));
         _handle(op);
         assertEq(recipient.balance, 1 ether);
         assertEq(account.updateNonce(), 2);

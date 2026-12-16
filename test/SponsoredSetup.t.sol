@@ -65,7 +65,7 @@ contract SponsoredSetupTest is Setup {
             abi.encodeCall(BaseAccount.execute, (address(counter), 0, abi.encodeCall(counter.increment, ())));
         bytes memory authorization = _setupProof(signers);
         (PackedUserOperation memory op, bytes32 digest) = _sponsored(signers, authorization, callData);
-        op.signature = _by(0, _sphincs(key, digest));
+        op.signature = _by(leanSphincsVerifier, _sphincs(key, digest));
         assertEq(alice.balance, 0);
         vm.signAndAttachDelegation(address(implementation), aliceKey);
         _handle(op);
@@ -109,7 +109,7 @@ contract SponsoredSetupTest is Setup {
         signers = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         bytes memory callData = abi.encodeCall(IPortableAccountCore.migrate, (address(implementation), ""));
         (op, digest) = _sponsored(signers, _setupProof(signers), callData);
-        op.signature = _by(0, _sphincs(key, digest));
+        op.signature = _by(leanSphincsVerifier, _sphincs(key, digest));
     }
 
     function test_sponsoredSetupRequestsRetirementInTheFirstOperation() public {
@@ -131,7 +131,7 @@ contract SponsoredSetupTest is Setup {
         IPortableAccountCore.Signer[] memory signers = new IPortableAccountCore.Signer[](1);
         signers[0] = _signer(ecdsaVerifier, abi.encodePacked(incoming));
         (PackedUserOperation memory op, bytes32 digest) = _sponsored(signers, _setupProof(signers), "");
-        op.signature = _by(0, _ecdsa(incomingKey, digest));
+        op.signature = _by(ecdsaVerifier, _ecdsa(incomingKey, digest));
         op.callData = abi.encodeCall(IPortableAccountCore.migrate, (address(implementation), ""));
 
         vm.signAndAttachDelegation(address(implementation), aliceKey);
@@ -161,7 +161,7 @@ contract SponsoredSetupTest is Setup {
         (address other, uint256 otherKey) = makeAddrAndKey("other");
         signers[0] = _signer(ecdsaVerifier, abi.encodePacked(other));
         (PackedUserOperation memory op, bytes32 digest) = _sponsored(signers, authorization, "");
-        op.signature = _by(0, _ecdsa(otherKey, digest));
+        op.signature = _by(ecdsaVerifier, _ecdsa(otherKey, digest));
         vm.signAndAttachDelegation(address(implementation), aliceKey);
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -179,7 +179,7 @@ contract SponsoredSetupTest is Setup {
         IPortableAccountCore.Signer[] memory signers = new IPortableAccountCore.Signer[](1);
         signers[0] = _signer(ecdsaVerifier, abi.encodePacked(makeAddr("new signer")));
         (PackedUserOperation memory op, bytes32 digest) = _sponsored(signers, _setupProof(signers), "");
-        op.signature = _by(0, _ecdsa(aliceKey, digest));
+        op.signature = _by(ecdsaVerifier, _ecdsa(aliceKey, digest));
         vm.signAndAttachDelegation(address(implementation), aliceKey);
         _expectFailedOp("AA24 signature error");
         _handle(op);

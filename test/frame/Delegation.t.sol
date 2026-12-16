@@ -117,7 +117,7 @@ contract DelegationTest is FrameSetup {
     }
 
     /// The signers are in the Keystore, at slots that ERC-7562 associates with the account: each one is
-    /// keccak256(account || x) + n. The EOA's own storage stays empty.
+    /// keccak256(account || x). The EOA's own storage stays empty.
     function test_theSignersAreInTheKeystore() public {
         _delegate(address(implementation));
         LeanSphincsSigner.Key memory key = _key("alice");
@@ -126,23 +126,22 @@ contract DelegationTest is FrameSetup {
         (, bytes32[] memory writes) = vm.accesses(alice);
         assertEq(writes.length, 0, "a write in the account");
 
+        bytes32 id = _signersOf(key)[0].id;
         // the number of signers and the update nonce, in one slot
         bytes32 state = keccak256(abi.encode(alice, uint256(0)));
-        // the first signer: its id, then its config and authenticator
-        uint256 first = uint256(keccak256(abi.encode(alice, keccak256(abi.encode(uint256(0), uint256(1))))));
+        // the id of the first signer of the list
+        bytes32 first = keccak256(abi.encode(alice, keccak256(abi.encode(uint256(0), uint256(1)))));
+        // the row of that signer, under its id
+        bytes32 row = keccak256(abi.encode(alice, keccak256(abi.encode(id, uint256(2)))));
         (, writes) = vm.accesses(address(keystore));
         assertGt(writes.length, 0, "no write in the Keystore");
         for (uint256 i = 0; i < writes.length; i++) {
-            assertTrue(
-                writes[i] == state || uint256(writes[i]) == first || uint256(writes[i]) == first + 1,
-                "a write elsewhere"
-            );
+            assertTrue(writes[i] == state || writes[i] == first || writes[i] == row, "a write elsewhere");
         }
         assertEq(uint256(vm.load(address(keystore), state)), 1, "one signer, update nonce zero");
-        // The id fills the first slot. In the second, the config is the low 12 bytes and the authenticator the
-        // 20 bytes above them.
-        assertEq(vm.load(address(keystore), bytes32(first)), _signersOf(key)[0].id);
-        assertEq(vm.load(address(keystore), bytes32(first + 1)), bytes32(uint256(uint160(address(allOf))) << 96));
+        assertEq(vm.load(address(keystore), first), id);
+        // The row is one slot: the config in the high 12 bytes and the authenticator in the low 20.
+        assertEq(vm.load(address(keystore), row), bytes32(uint256(uint160(address(allOf)))));
         assertEq(account.keystore(), address(keystore));
     }
 
@@ -305,7 +304,7 @@ contract DelegationTest is FrameSetup {
 
         vm.prank(FRAME_ENTRY_POINT);
         vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
-        account.verifyFrame{gas: 500_000}(0, members);
+        account.verifyFrame{gas: 500_000}(keccak256(members), members);
     }
 
     /// The code is not an account: it has no signers, and takes none.

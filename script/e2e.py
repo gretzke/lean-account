@@ -41,9 +41,9 @@ FACTORY = os.environ.get("UNIVERSAL_ACCOUNT_FACTORY") or sys.exit("UNIVERSAL_ACC
 IMPLEMENTATION = os.environ.get("IMPLEMENTATION") or sys.exit("IMPLEMENTATION is not set")
 BUNDLER = os.environ.get("BUNDLER_URL")
 # Deploy.s.sol checks these addresses and their code against DefaultVerifiers.sol.
-ECDSA = "0x8A6D9307693b0eDF1F5338FD879D23b733CD8408"
-LEAN_SPHINCS = "0x2f15aD84cff3598fd4B4Ff4a8bEffbF110DF918a"
-ALL_OF = "0x5cb2dE8f1a2cA093d3C3F3276d86AC8454bDDb12"
+ECDSA = "0xCF749998F23C183CB4718cA715aF6639a9Bb9B40"
+LEAN_SPHINCS = "0xE50039Cc8b9e6fe6D48F6e053DB6517e03a6717c"
+ALL_OF = "0xa4f9b2c0a39dC719814dE64a9389fd90eAe96F4e"
 # A signer: id, config, authenticator.
 SIGNERS = "(bytes32,bytes12,address)[]"
 NO_CONFIG = "0x" + "00" * 12
@@ -175,8 +175,9 @@ class Account:
             ecdsa = bytes.fromhex(cast("wallet", "sign", "--no-hash", digest, "--private-key", self.owner_key)[2:])
             # AllOf: the number of members, the members, then each member's proof after its length on 2 bytes
             proof = bytes([2]) + self.members + b"".join(len(s).to_bytes(2, "big") + s for s in (ecdsa, proof))
-        # The account has one signer either way: its index, then its proof.
-        return "0x" + (prefix + bytes([0]) + proof).hex()
+        # A signature is the address of the authenticator, then the data it expects.
+        authenticator = ALL_OF if both else LEAN_SPHINCS
+        return "0x" + (prefix + bytes.fromhex(authenticator[2:]) + proof).hex()
 
 
 PRE_VERIFICATION_GAS = 450_000

@@ -75,7 +75,7 @@ contract AccountBootloaderTest is Setup {
         op.accountGasLimits = bytes32((uint256(200_000) << 128) | 1_000_000);
         op.preVerificationGas = 450_000;
         op.paymasterAndData = paymasterAndData;
-        op.signature = _by(0, _ecdsa(ownerKey, entryPoint.getUserOpHash(op)));
+        op.signature = _by(ecdsaVerifier, _ecdsa(ownerKey, entryPoint.getUserOpHash(op)));
         emit log_named_uint("relayed installation, abi.encode(op) bytes", abi.encode(op).length);
         assertLe(abi.encode(op).length, 8192);
     }
