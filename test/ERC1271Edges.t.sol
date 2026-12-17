@@ -63,6 +63,9 @@ contract ERC1271EdgesTest is FrameSetup {
         vm.mockCall(address(ecdsaVerifier), query, hex"1234");
         assertEq(account.isValidSignature(HASH, claim), INVALID);
         vm.clearMockedCalls();
+        vm.mockCall(address(ecdsaVerifier), query, abi.encode(uint256(32), type(uint256).max));
+        assertEq(account.isValidSignature(HASH, claim), INVALID);
+        vm.clearMockedCalls();
         vm.mockCall(address(ecdsaVerifier), query, abi.encode(new IFrameVerifier.Claim[](0)));
         assertEq(account.isValidSignature(HASH, claim), INVALID);
         vm.clearMockedCalls();
