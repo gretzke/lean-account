@@ -151,8 +151,8 @@ runtime hashes, including the underlying leanSPHINCS EVM verifier. Clients shoul
 | Authenticator | EVM address | `id` | Frames proof verifier |
 | --- | --- | --- | --- |
 | [`EcdsaVerifier`](src/verifiers/EcdsaVerifier.sol) | `0xe54503d0e325b048C566aCb98b44E2Eb9f6967AB` | Nonzero address in a 32-byte word | `0x81a1` |
-| [`LeanSphincsVerifier`](src/verifiers/LeanSphincsVerifier.sol) | `0xeF51D73af8E700249799331685890D3a5F2E2034` | `keccak256(pkSeed \|\| pkRoot)`, 18 bytes each, with nonzero root | `0x81a3` |
-| [`AllOf`](src/verifiers/AllOf.sol) | `0x1887F011fc638bDA99698990E155b31e6f1D5F1D` | `keccak256(members)`, each member `authenticator (20 bytes) \|\| id (32 bytes)` | Its members' claims |
+| [`LeanSphincsVerifier`](src/verifiers/LeanSphincsVerifier.sol) | `0x70Ecbf7265b32fA68a220A89E612abe8Ddd4dD3e` | `keccak256(pkSeed \|\| pkRoot)`, 18 bytes each, with nonzero root | `0x81a3` |
+| [`AllOf`](src/verifiers/AllOf.sol) | `0xEF8D37F49840A8c23dB0Cb16B54e23e64F8B388e` | `keccak256(members)`, each member `authenticator (20 bytes) \|\| id (32 bytes)` | Its members' claims |
 
 `config` is zero in every row. The [CREATE2](https://eips.ethereum.org/EIPS/eip-1014) salt commits to
 the ordered list and index. The proxy constructor receives the shared implementation and empty initialization data.
@@ -361,7 +361,7 @@ be used directly. There is no separate arbitrary installation path.
 | Carter | Existing EOA via Frames or sponsored EIP-7702 | `LeanAccountWith4337` | `migrate` by ERC-4337 or Frames with EIP-7851 |
 | Dan | Standalone deployment with constructor signers | `LeanAccount` | Fixed code, signer rotation by Frames |
 
-Dan's standalone version takes a nonempty signer list and the helper address in its constructor. Only
+Dan's standalone version takes a nonempty signer list, the helper address and the Keystore in its constructor. Only
 the proxy and delegated EOA forms can change implementations.
 
 ### Bob and Carter · existing EOAs skip the factory

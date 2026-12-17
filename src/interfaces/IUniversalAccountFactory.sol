@@ -20,7 +20,7 @@ interface IUniversalAccountFactory {
         external
         returns (address account);
 
-    /// @notice Deploy a fresh account and install the destination using packed ERC-7913 signatures.
+    /// @notice Deploy a fresh account using one length-prefixed Keystore-format proof per initial row.
     function createAndMigrateWithSig(
         IPortableAccountCore.Signer[] calldata initial,
         uint256 deploymentNonce,

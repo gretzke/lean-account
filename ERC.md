@@ -109,8 +109,10 @@ interface IKeystore {
         returns (bytes32 id, bytes12 config);
     function signer(address account, bytes32 id) external view returns (bytes12 config, address authenticator);
     function signers(address account) external view returns (Signer[] memory);
+    function updateNonce(address account) external view returns (uint256);
 
     function setSigners(Signer[] calldata list) external;
+    function increaseUpdateNonce() external returns (uint256);
 }
 ```
 
@@ -132,7 +134,9 @@ It MUST NOT revert. It MUST read no storage except the row in step 4.
 
 `setSigners(list)` replaces all rows of the caller. The caller is the account. It MUST revert for an empty list, a zero id, a zero authenticator and an id that the list holds twice. It emits `SignerRemoved` for every row that the account had, then `SignerAdded` for every row of the list.
 
-No other function changes rows. The Keystore MUST have no owner, and its code MUST NOT be replaceable.
+The first list leaves the update nonce at zero. Later calls to `setSigners` increment it. The account can
+also increment its own nonce with `increaseUpdateNonce`, for example on migration. No other function changes
+rows. The Keystore MUST have no owner, and its code MUST NOT be replaceable.
 
 ### Storage
 
@@ -143,7 +147,7 @@ The canonical instance uses this layout:
 
 | What | Slot | Value |
 |---|---|---|
-| Number of rows | `keccak256(abi.encode(account, 0))` | The number of rows |
+| Number of rows and update nonce | `keccak256(abi.encode(account, 0))` | Row count in the low 128 bits and update nonce in the high 128 bits |
 | Id at position `i` of the list | `keccak256(abi.encode(account, keccak256(abi.encode(i, 1))))` | The id |
 | Row of `id` | `keccak256(abi.encode(account, keccak256(abi.encode(id, 2))))` | `config (12 bytes) \|\| authenticator (20 bytes)` |
 
@@ -210,7 +214,7 @@ Moving the account to the wallet's own code is outside this ERC.
 - `config` is left open. Twelve bytes fit beside the address in one slot. Expiry, roles or limits can go there later with no new row format. Zero is fixed as a full key, so that a wallet that finds a row knows what the row allows.
 - `setSigners` replaces the whole list. One function writes rows, and a list is never half changed. Accounts hold few keys.
 - The list is kept in order. New account code can read every row on chain before it takes over. Validation never reads the list.
-- The Keystore checks no signature on a write. The account decides who may change its keys. The Keystore then needs no nonce handling, no signing domain and no rule for relayers.
+- The Keystore checks no signature on a write. The account decides who may change its keys. The Keystore maintains the update nonce but defines no signing domain or rule for relayers.
 
 ## Backwards Compatibility
 
@@ -224,7 +228,7 @@ A verifier with the `verify(key, hash, signature)` function of [ERC-7913](./eip-
 - Anyone can create an account that lists another person's key. A wallet MUST review all rows of an account before it treats a found account as the user's.
 - A row is as safe as its authenticator. An authenticator that reads state or can be replaced lets someone else sign for the account. Wallets SHOULD write rows only for authenticator code they know.
 - `setSigners` does not test that a key can sign for a new row. A wrong row can lock the account. Rule 4 asks the account to demand a signature from every key that joins.
-- The Keystore keeps no counter for key changes. An account that accepts a signed key change or code change outside its transport's nonce has to make that signature usable once, for example with a counter in its own storage.
+- The Keystore update nonce advances on later key changes and explicit increments. The first list does not increment it. An account that accepts signed changes outside its transport nonce must bind and consume an appropriate nonce.
 - An account that can make any call can call `setSigners` on the Keystore directly. That skips the account's own checks on new keys. A full key already has this authority.
 - An account that accepts a `config` value it does not define can turn another wallet's limited key into a full key after a code change.
 - On an EIP-7702 account the original secp256k1 key keeps full authority until the protocol switches it off. It is not a row unless the account adds it.
@@ -244,81 +248,8 @@ A verifier with the `verify(key, hash, signature)` function of [ERC-7913](./eip-
 
 ## Reference Implementation
 
-The contract below implements `IKeystore` in 59 code lines. It makes one call to another contract, the `STATICCALL` to the authenticator.
-
-```solidity
-contract Keystore is IKeystore {
-    /// One slot: the config in the high 12 bytes, the authenticator in the low 20.
-    struct Row {
-        address authenticator;
-        bytes12 config;
-    }
-
-    /// The account is the last key of every mapping, so every slot is keccak256(account || x).
-    /// This mapping holds the number of rows of the account.
-    mapping(address account => uint256) private _count;
-    /// The ids of the account's rows, in the order of its list. Validation does not read them.
-    mapping(uint256 index => mapping(address account => bytes32)) private _ids;
-    mapping(bytes32 id => mapping(address account => Row)) private _rows;
-
-    function authenticate(address account, bytes32 hash, bytes calldata signature)
-        external
-        view
-        returns (bytes32 id, bytes12 config)
-    {
-        if (signature.length < 20) return (0, 0);
-        address authenticator = address(bytes20(signature[:20]));
-        id = _ask(authenticator, abi.encodeCall(IAuthenticator.authenticate, (hash, signature[20:])));
-        Row storage row = _rows[id][account];
-        // The authenticator vouches only for the rows that name it.
-        if (id == 0 || row.authenticator != authenticator) return (0, 0);
-        config = row.config;
-    }
-
-    function signer(address account, bytes32 id) external view returns (bytes12 config, address authenticator) {
-        Row storage row = _rows[id][account];
-        return (row.config, row.authenticator);
-    }
-
-    function signers(address account) external view returns (Signer[] memory list) {
-        list = new Signer[](_count[account]);
-        for (uint256 i; i < list.length; ++i) {
-            bytes32 id = _ids[i][account];
-            Row storage row = _rows[id][account];
-            list[i] = Signer(id, row.config, row.authenticator);
-        }
-    }
-
-    function setSigners(Signer[] calldata list) external {
-        require(list.length != 0, NoSigners());
-        uint256 count = _count[msg.sender];
-        for (uint256 i; i < count; ++i) {
-            bytes32 id = _ids[i][msg.sender];
-            Row storage old = _rows[id][msg.sender];
-            emit SignerRemoved(msg.sender, id, old.authenticator, old.config);
-            delete _rows[id][msg.sender];
-            if (i >= list.length) delete _ids[i][msg.sender];
-        }
-        for (uint256 i; i < list.length; ++i) {
-            Signer calldata next = list[i];
-            require(next.id != 0 && next.authenticator != address(0), InvalidKey(next.authenticator, next.id));
-            Row storage row = _rows[next.id][msg.sender];
-            require(row.authenticator == address(0), DuplicateSigner(next.authenticator, next.id));
-            row.authenticator = next.authenticator;
-            row.config = next.config;
-            _ids[i][msg.sender] = next.id;
-            emit SignerAdded(msg.sender, next.id, next.authenticator, next.config);
-        }
-        _count[msg.sender] = list.length;
-    }
-
-    /// A revert, or an answer that is not one word, is no key.
-    function _ask(address authenticator, bytes memory input) private view returns (bytes32 id) {
-        (bool ok, bytes memory result) = authenticator.staticcall(input);
-        if (ok && result.length == 32) id = bytes32(result);
-    }
-}
-```
+The [Keystore](src/Keystore.sol) implements the interface, row layout and account update nonce. It calls
+the authenticator by `STATICCALL` when checking a signature.
 
 Reference authenticators exist for the three key types named under Rows: secp256k1, leanSPHINCS, and several keys that must sign together.
 
