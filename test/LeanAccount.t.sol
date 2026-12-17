@@ -953,6 +953,20 @@ contract LeanAccountTest is Setup {
         assertEq(_validate(account, hash, _by(allOf, _allOf(members, _pack(ecdsa, pq)))), SIG_VALIDATION_SUCCESS);
         uint256 validGas = vm.lastCallGas().gasTotalUsed;
 
+        bytes memory zeros = new bytes(LEAN_SPHINCS_SIGNATURE);
+        vm.expectCall(address(leanSphincs), abi.encodeCall(leanSphincs.verify, (pkSeed, pkRoot, hash, 0, zeros)), 3);
+        assertEq(
+            _validate(
+                account,
+                hash,
+                _by(allOf, _allOf(members, _pack(ecdsa, bytes.concat(abi.encodePacked(pkSeed, pkRoot), zeros))))
+            ),
+            SIG_VALIDATION_FAILED
+        );
+        uint256 zeroGas = vm.lastCallGas().gasTotalUsed;
+        emit log_named_uint("validateUserOp, valid ECDSA and zero PQ", zeroGas);
+        assertApproxEqRel(zeroGas, validGas, 0.1e18);
+
         emit log_named_uint("validateUserOp, dummy ECDSA", dummyEcdsaGas);
         emit log_named_uint("validateUserOp, two dummy signatures", dummyGas);
         emit log_named_uint("validateUserOp, two valid signatures", validGas);
