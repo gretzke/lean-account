@@ -70,38 +70,83 @@ contract GenericBootloaderTest is Setup {
         list[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
     }
 
+    function _expectedAddress(Core.Signer[] memory initial, uint256 deploymentNonce) private view returns (address) {
+        bytes32 salt = keccak256(abi.encode(initial, deploymentNonce));
+        bytes memory creation =
+            abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(initialImplementation), ""));
+        return
+            address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", address(factory), salt, keccak256(creation))))));
+    }
+
+    function test_addressCommitsToBootstrapCodeAndOrderedVerifierKeyPairsLegacy() public {
+        Core.Signer[] memory initial = new Core.Signer[](2);
+        initial[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
+        initial[1] = _signer(leanSphincsVerifier, _publicKey(_key("generic")));
+        bytes32 salt = keccak256(abi.encode(initial, uint256(0)));
+        bytes memory creation =
+            abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(initialImplementation), ""));
+        bytes32 hash = keccak256(abi.encodePacked(hex"ff", address(factory), salt, keccak256(creation)));
+        address predicted = factory.getAddress(initial, 0);
+        assertEq(predicted, address(uint160(uint256(hash))));
+        assertEq(predicted.code.length, 0);
+        (initial[0], initial[1]) = (initial[1], initial[0]);
+        assertNotEq(factory.getAddress(initial, 0), predicted);
+        (initial[0], initial[1]) = (initial[1], initial[0]);
+        initial[0] = _signer(ecdsaVerifier, abi.encodePacked(recipient));
+        assertNotEq(factory.getAddress(initial, 0), predicted);
+        initial[0] = _signer(new EcdsaVerifier(), abi.encodePacked(alice));
+        assertNotEq(factory.getAddress(initial, 0), predicted);
+        initial[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
+        assertEq(factory.getAddress(initial, 0), predicted);
+        initial[0].config = bytes12(uint96(1));
+        assertNotEq(factory.getAddress(initial, 0), predicted);
+    }
+
     function test_addressCommitsToBootstrapCodeAndOrderedVerifierKeyPairs() public {
         Core.Signer[] memory initial = new Core.Signer[](2);
         initial[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
         initial[1] = _signer(leanSphincsVerifier, _publicKey(_key("generic")));
-        bytes32 salt = keccak256(abi.encode(initial));
-        bytes memory creation =
-            abi.encodePacked(type(ERC1967Proxy).creationCode, abi.encode(address(initialImplementation), ""));
-        bytes32 hash = keccak256(abi.encodePacked(hex"ff", address(factory), salt, keccak256(creation)));
-        address predicted = factory.getAddress(initial);
-        assertEq(predicted, address(uint160(uint256(hash))));
+        address predicted = factory.getAddress(initial, 0);
+        assertEq(predicted, _expectedAddress(initial, 0));
+        assertNotEq(factory.getAddress(initial, 1), predicted);
         assertEq(predicted.code.length, 0);
         (initial[0], initial[1]) = (initial[1], initial[0]);
-        assertNotEq(factory.getAddress(initial), predicted);
+        assertNotEq(factory.getAddress(initial, 0), predicted);
         (initial[0], initial[1]) = (initial[1], initial[0]);
         initial[0] = _signer(ecdsaVerifier, abi.encodePacked(recipient));
-        assertNotEq(factory.getAddress(initial), predicted);
+        assertNotEq(factory.getAddress(initial, 0), predicted);
         initial[0] = _signer(new EcdsaVerifier(), abi.encodePacked(alice));
-        assertNotEq(factory.getAddress(initial), predicted);
-        initial[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
-        assertEq(factory.getAddress(initial), predicted);
-        initial[0].config = bytes12(uint96(1));
-        assertNotEq(factory.getAddress(initial), predicted);
+        assertNotEq(factory.getAddress(initial, 0), predicted);
     }
 
-    function test_sameRecipeOnAnotherChainWithoutEntryPointOrFrameOpcodes() public {
+    function testFuzz_deploymentNonceMatchesCreate2(uint256 deploymentNonce) public {
+        Core.Signer[] memory initial = _single();
+        address predicted = factory.getAddress(initial, deploymentNonce);
+        assertEq(predicted, _expectedAddress(initial, deploymentNonce));
+        assertNotEq(predicted, factory.getAddress(initial, deploymentNonce ^ 1));
+        assertEq(factory.create(initial, deploymentNonce), predicted);
+        assertEq(factory.getAddress(initial, deploymentNonce), predicted);
+        assertEq(factory.create(initial, deploymentNonce), predicted);
+        _assertSigners(Core(predicted), initial);
+        assertEq(Core(predicted).updateNonce(), 0);
+    }
+
+    function test_sameAddressesAcrossChainsInDifferentDeploymentOrders() public {
         Core.Signer[] memory initial = _hybridSigners(alice, _key("same"));
+        uint256[5] memory indices = [uint256(42), 7, 0, 1, type(uint256).max];
+        address[5] memory predicted;
         uint256 before = vm.snapshotState();
         UniversalAccountFactory first = new UniversalAccountFactory{salt: 0}(frameHelper, keystore);
-        address predicted = first.getAddress(initial);
         address original = address(first.initialImplementation());
         bytes32 codeHash = original.codehash;
-        assertEq(first.create(initial), predicted);
+        for (uint256 i; i < indices.length; ++i) {
+            predicted[i] = first.getAddress(initial, indices[i]);
+        }
+        for (uint256 i; i < indices.length; ++i) {
+            assertEq(predicted[i].code.length, 0);
+            assertEq(first.create(initial, indices[i]), predicted[i]);
+            assertEq(Core(predicted[i]).updateNonce(), 0);
+        }
         assertTrue(vm.revertToState(before));
 
         vm.chainId(block.chainid + 1);
@@ -110,48 +155,56 @@ contract GenericBootloaderTest is Setup {
         assertEq(address(first), address(second));
         assertEq(original, address(second.initialImplementation()));
         assertEq(original.codehash, codeHash);
-        assertEq(second.getAddress(initial), predicted);
-        assertEq(second.create(initial), predicted);
+        for (uint256 i = indices.length; i > 0;) {
+            --i;
+            assertEq(second.getAddress(initial, indices[i]), predicted[i]);
+            assertEq(second.create(initial, indices[i]), predicted[i]);
+        }
     }
 
     function test_anyoneCanStoreOnlyTheCommittedListAtItsExactProxy() public {
         Core.Signer[] memory initial = _single();
         vm.expectRevert(Core.NotPortableAccount.selector);
-        initialImplementation.initializeProxy(initial);
+        initialImplementation.initializeProxy(initial, 0);
         vm.expectRevert(LeanAccount.WrongInitialSigners.selector);
         new ERC1967Proxy(
-            address(initialImplementation), abi.encodeCall(initialImplementation.initializeProxy, (initial))
+            address(initialImplementation), abi.encodeCall(initialImplementation.initializeProxy, (initial, 0))
         );
         vm.prank(recipient);
-        LeanAccount boot = LeanAccount(payable(factory.deploy(keccak256(abi.encode(initial)))));
+        LeanAccount boot = LeanAccount(payable(factory.deploy(keccak256(abi.encode(initial, uint256(0))))));
         assertEq(boot.implementation(), address(initialImplementation));
         assertEq(initialImplementation.signers().length, 0);
+        assertEq(factory.create(initial, 0), address(boot));
         assertEq(boot.signers().length, 0);
+        vm.expectRevert(LeanAccount.WrongInitialSigners.selector);
+        boot.initializeProxy(initial, 1);
         Core.Signer[] memory other = _single();
         other[0] = _signer(ecdsaVerifier, abi.encodePacked(recipient));
         vm.expectRevert(LeanAccount.WrongInitialSigners.selector);
-        boot.initializeProxy(other);
+        boot.initializeProxy(other, 0);
         vm.prank(address(boot));
         vm.expectRevert(Core.NotPortableAccount.selector);
         boot.initialize(other, new bytes[](1));
         vm.prank(recipient);
-        boot.initializeProxy(initial);
-        boot.initializeProxy(initial);
+        boot.initializeProxy(initial, 0);
+        boot.initializeProxy(initial, 0);
         vm.expectRevert(LeanAccount.WrongInitialSigners.selector);
-        boot.initializeProxy(other);
+        boot.initializeProxy(initial, 1);
+        vm.expectRevert(LeanAccount.WrongInitialSigners.selector);
+        boot.initializeProxy(other, 0);
         _assertSigners(boot, initial);
         assertEq(boot.updateNonce(), 0);
         vm.expectRevert(Core.NotSelf.selector);
         boot.migrate(address(implementation), "");
-        assertEq(factory.create(initial), address(boot));
+        assertEq(factory.create(initial, 0), address(boot));
     }
 
     function test_prefundedHybridDeploymentKeepsBalanceAndReportsStateFootprint() public {
         Core.Signer[] memory initial = _hybridSigners(alice, _key("prefunded"));
-        address account = factory.getAddress(initial);
+        address account = factory.getAddress(initial, 0);
         vm.deal(account, 1 ether);
         vm.record();
-        assertEq(factory.deploy(keccak256(abi.encode(initial))), account);
+        assertEq(factory.deploy(keccak256(abi.encode(initial, uint256(0)))), account);
         (, bytes32[] memory writes) = vm.accesses(account);
         uint256 slots;
         for (uint256 i; i < writes.length; ++i) {
@@ -165,7 +218,7 @@ contract GenericBootloaderTest is Setup {
         emit log_named_uint("hybrid proxy nonzero slots before initialization", slots);
         emit log_named_uint("hybrid proxy runtime bytes", account.code.length);
         assertEq(account.balance, 1 ether);
-        LeanAccount(payable(account)).initializeProxy(initial);
+        LeanAccount(payable(account)).initializeProxy(initial, 0);
         _assertSigners(Core(account), initial);
     }
 
@@ -174,13 +227,13 @@ contract GenericBootloaderTest is Setup {
         vm.etch(address(ecdsaVerifier), "");
         vm.etch(address(leanSphincsVerifier), "");
         EcdsaVerifier custom = new EcdsaVerifier();
-        (address bob,) = makeAddrAndKey("bob");
+        (address bob, uint256 bobKey) = makeAddrAndKey("bob");
         (address carter, uint256 carterKey) = makeAddrAndKey("carter");
         Core.Signer[] memory list = new Core.Signer[](3);
         list[0] = _signer(custom, abi.encodePacked(alice));
         list[1] = _signer(custom, abi.encodePacked(bob));
         list[2] = _signer(custom, abi.encodePacked(carter));
-        address account = factory.getAddress(list);
+        address account = factory.getAddress(list, 0);
         address target = address(implementation);
         uint256 deadline = block.timestamp + 1 days;
         bytes32 digest = initialImplementation.migrationHash(account, target, "", deadline);
@@ -189,14 +242,24 @@ contract GenericBootloaderTest is Setup {
         EcdsaVerifier other = new EcdsaVerifier();
         // an authenticator that no signer of the list names, then a key that is not in the list
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, _by(other, c));
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, _pack(_by(other, c)));
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, _by(custom, _ecdsa(daveKey, digest)));
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, _pack(_by(custom, _ecdsa(daveKey, digest))));
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, c);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, _pack(c));
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, "");
-        assertEq(factory.createAndMigrate(list, target, "", deadline, _by(custom, c)), account);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, _pack(""));
+        assertEq(
+            factory.createAndMigrateWithSig(
+                list,
+                0,
+                target,
+                "",
+                deadline,
+                _pack(_by(custom, _ecdsa(aliceKey, digest)), _by(custom, _ecdsa(bobKey, digest)), _by(custom, c))
+            ),
+            account
+        );
         _assertSigners(Core(account), list);
     }
 
@@ -214,7 +277,7 @@ contract GenericBootloaderTest is Setup {
         );
         Core.Signer[] memory list = new Core.Signer[](1);
         list[0] = _allOfSigner(members);
-        address account = factory.getAddress(list);
+        address account = factory.getAddress(list, 0);
         address target = address(implementation);
         uint256 deadline = block.timestamp + 1 days;
         bytes32 digest = initialImplementation.migrationHash(account, target, "", deadline);
@@ -222,11 +285,16 @@ contract GenericBootloaderTest is Setup {
         bytes memory b = _ecdsa(bobKey, digest);
         bytes memory c = _ecdsa(carterKey, digest);
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, _by(allOf, _allOf(members, _pack(a, b))));
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, _pack(_by(allOf, _allOf(members, _pack(a, b)))));
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, _by(allOf, _allOf(members, _pack(a, c, b))));
+        factory.createAndMigrateWithSig(
+            list, 0, target, "", deadline, _pack(_by(allOf, _allOf(members, _pack(a, c, b))))
+        );
         assertEq(
-            factory.createAndMigrate(list, target, "", deadline, _by(allOf, _allOf(members, _pack(a, b, c)))), account
+            factory.createAndMigrateWithSig(
+                list, 0, target, "", deadline, _pack(_by(allOf, _allOf(members, _pack(a, b, c))))
+            ),
+            account
         );
         _assertSigners(Core(account), list);
     }
@@ -235,11 +303,11 @@ contract GenericBootloaderTest is Setup {
         vm.etch(address(ecdsaVerifier), "");
         LeanSphincsSigner.Key memory key = _key("pq-only");
         Core.Signer[] memory list = _leanSphincsSigners(key.pkSeed, key.pkRoot);
-        address predicted = factory.getAddress(list);
+        address predicted = factory.getAddress(list, 0);
         uint256 deadline = block.timestamp + 1 days;
         bytes32 hash = initialImplementation.migrationHash(predicted, address(implementation), "", deadline);
-        factory.createAndMigrate(
-            list, address(implementation), "", deadline, _by(leanSphincsVerifier, _sphincs(key, hash))
+        factory.createAndMigrateWithSig(
+            list, 0, address(implementation), "", deadline, _pack(_by(leanSphincsVerifier, _sphincs(key, hash)))
         );
         assertEq(LeanAccount(payable(predicted)).implementation(), address(implementation));
         _assertSigners(Core(predicted), list);
@@ -247,21 +315,21 @@ contract GenericBootloaderTest is Setup {
 
     function test_genericRegistrationRejectsEmptyInvalidAndDuplicateRecords() public {
         vm.expectRevert(Core.NoSigners.selector);
-        factory.getAddress(new Core.Signer[](0));
+        factory.getAddress(new Core.Signer[](0), 0);
         Core.Signer[] memory list = _single();
         list[0].authenticator = recipient;
         vm.expectRevert(abi.encodeWithSelector(Core.NotAVerifier.selector, recipient));
-        factory.getAddress(list);
+        factory.getAddress(list, 0);
         list[0] = _signer(new EcdsaVerifier(), "");
         vm.expectPartialRevert(Core.InvalidKey.selector);
-        factory.getAddress(list);
+        factory.getAddress(list, 0);
         list = new Core.Signer[](2);
         list[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
         list[1] = list[0];
         vm.expectPartialRevert(Core.DuplicateSigner.selector);
-        factory.getAddress(list);
+        factory.getAddress(list, 0);
         vm.expectPartialRevert(Core.DuplicateSigner.selector);
-        factory.create(list);
+        factory.create(list, 0);
     }
 
     function test_anAuthenticatorWithoutFramesClaimsWorksWithACompatibleWalletOnly() public {
@@ -272,19 +340,24 @@ contract GenericBootloaderTest is Setup {
         Core.Signer[] memory list = new Core.Signer[](1);
         P256ByHash p256 = new P256ByHash();
         list[0] = Core.Signer({id: keccak256(publicKey), config: 0, authenticator: address(p256)});
-        address predicted = factory.getAddress(list);
+        address predicted = factory.getAddress(list, 0);
         uint256 deadline = block.timestamp + 1 days;
         bytes32 digest = initialImplementation.migrationHash(predicted, address(implementation), "", deadline);
         (bytes32 r, bytes32 s) = vm.signP256(aliceKey, digest);
         if (uint256(s) > P256.N / 2) s = bytes32(P256.N - uint256(s));
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(
-            list, address(implementation), "", deadline, _by(p256, bytes.concat(publicKey, abi.encode(r, bytes32(0))))
+        factory.createAndMigrateWithSig(
+            list,
+            0,
+            address(implementation),
+            "",
+            deadline,
+            _pack(_by(p256, bytes.concat(publicKey, abi.encode(r, bytes32(0)))))
         );
         // The proof succeeds. Only the destination's native-claim check rejects this key.
         vm.expectRevert(abi.encodeWithSelector(Core.InvalidImplementation.selector, address(implementation)));
-        factory.createAndMigrate(
-            list, address(implementation), "", deadline, _by(p256, bytes.concat(publicKey, abi.encode(r, s)))
+        factory.createAndMigrateWithSig(
+            list, 0, address(implementation), "", deadline, _pack(_by(p256, bytes.concat(publicKey, abi.encode(r, s))))
         );
         assertEq(predicted.code.length, 0);
 
@@ -293,7 +366,9 @@ contract GenericBootloaderTest is Setup {
         (r, s) = vm.signP256(aliceKey, digest);
         if (uint256(s) > P256.N / 2) s = bytes32(P256.N - uint256(s));
         assertEq(
-            factory.createAndMigrate(list, target, "", deadline, _by(p256, bytes.concat(publicKey, abi.encode(r, s)))),
+            factory.createAndMigrateWithSig(
+                list, 0, target, "", deadline, _pack(_by(p256, bytes.concat(publicKey, abi.encode(r, s))))
+            ),
             predicted
         );
         assertEq(LeanAccount(payable(predicted)).implementation(), target);
@@ -301,7 +376,7 @@ contract GenericBootloaderTest is Setup {
     }
 
     function test_relayHashMatchesWalletTypedData() public view {
-        address proxy = factory.getAddress(_single());
+        address proxy = factory.getAddress(_single(), 0);
         bytes memory data = hex"01020304";
         string memory typedData = string.concat(
             '{"primaryType":"Migrate","types":{"EIP712Domain":[',
@@ -331,58 +406,94 @@ contract GenericBootloaderTest is Setup {
         vm.etch(address(entryPoint), "");
         LeanSphincsSigner.Key memory key = _key("relayed");
         Core.Signer[] memory list = _hybridSigners(alice, key);
-        address account = factory.getAddress(list);
+        uint256 deploymentNonce = 42;
+        address account = factory.getAddress(list, deploymentNonce);
         uint256 deadline = block.timestamp + 1 days;
         address target = address(implementation);
         bytes32 hash = initialImplementation.migrationHash(account, target, "", deadline);
-        bytes memory signatures = _hybrid(aliceKey, key, hash);
+        bytes memory signatures = _pack(_hybrid(aliceKey, key, hash));
         bytes memory oneOfTwo = _by(allOf, _allOf(_members(alice, key), _pack(_ecdsa(aliceKey, hash))));
 
         vm.startPrank(bundler);
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, oneOfTwo);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, _pack(oneOfTwo));
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, _flipped(signatures, signatures.length - 1, 0));
+        factory.createAndMigrateWithSig(
+            list, deploymentNonce, target, "", deadline, _flipped(signatures, signatures.length - 1, 0)
+        );
         assertEq(account.code.length, 0);
-        assertEq(factory.createAndMigrate(list, target, "", deadline, signatures), account);
+        assertEq(factory.createAndMigrateWithSig(list, deploymentNonce, target, "", deadline, signatures), account);
+        assertEq(factory.create(list, deploymentNonce), account);
         assertEq(LeanAccount(payable(account)).implementation(), address(implementation));
         _assertSigners(Core(account), list);
         assertEq(Core(account).updateNonce(), 1);
         vm.expectRevert(Core.AlreadyInitialized.selector);
-        factory.createAndMigrate(list, target, "", deadline, signatures);
+        factory.createAndMigrateWithSig(list, deploymentNonce, target, "", deadline, signatures);
         vm.stopPrank();
+    }
+
+    function test_signedInstallationIsBoundToTheSelectedIndex() public {
+        Core.Signer[] memory list = _single();
+        uint256 deploymentNonce = 7;
+        address account = factory.getAddress(list, deploymentNonce);
+        address other = factory.getAddress(list, 0);
+        address target = address(implementation);
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes memory signatures = _pack(
+            _by(ecdsaVerifier, _ecdsa(aliceKey, initialImplementation.migrationHash(account, target, "", deadline)))
+        );
+
+        vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, signatures);
+        assertEq(other.code.length, 0);
+        assertEq(factory.create(list, 0), other);
+        vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
+        LeanAccount(payable(other)).migrateSigned(target, "", deadline, signatures);
+
+        assertEq(factory.deploy(keccak256(abi.encode(list, deploymentNonce))), account);
+        LeanAccount boot = LeanAccount(payable(account));
+        vm.expectRevert(Core.AlreadyInitialized.selector);
+        factory.createAndMigrateWithSig(list, deploymentNonce, target, "", deadline, signatures);
+        vm.expectRevert(Core.NoSigners.selector);
+        boot.migrateSigned(target, "", deadline, signatures);
+        boot.initializeProxy(list, deploymentNonce);
+        boot.migrateSigned(target, "", deadline, signatures);
+        assertEq(boot.implementation(), target);
+        assertEq(boot.updateNonce(), 1);
+        assertEq(Core(other).updateNonce(), 0);
+        assertEq(LeanAccount(payable(other)).implementation(), address(initialImplementation));
     }
 
     function test_authorizationBindsDomainListDeadlineDestinationAndSetup() public {
         Core.Signer[] memory list = _single();
-        address account = factory.getAddress(list);
+        address account = factory.getAddress(list, 0);
         uint256 deadline = block.timestamp + 1 days;
         address target = address(implementation);
         bytes32 hash = initialImplementation.migrationHash(account, target, "", deadline);
-        bytes memory signatures = _by(ecdsaVerifier, _ecdsa(aliceKey, hash));
+        bytes memory signatures = _pack(_by(ecdsaVerifier, _ecdsa(aliceKey, hash)));
 
         uint256 chainId = block.chainid;
         vm.chainId(chainId + 1);
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, signatures);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, signatures);
         vm.chainId(chainId);
 
         list[0].authenticator = address(new EcdsaVerifier());
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, signatures);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, signatures);
         list[0].authenticator = address(ecdsaVerifier);
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline + 1, signatures);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline + 1, signatures);
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, recipient, "", deadline, signatures);
+        factory.createAndMigrateWithSig(list, 0, recipient, "", deadline, signatures);
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, hex"deadbeef", deadline, signatures);
+        factory.createAndMigrateWithSig(list, 0, target, hex"deadbeef", deadline, signatures);
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, bytes.concat(signatures, hex"00"));
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, bytes.concat(signatures, hex"00"));
 
         vm.warp(deadline + 1);
         vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
-        factory.createAndMigrate(list, target, "", deadline, signatures);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, signatures);
         assertEq(account.code.length, 0);
     }
 
@@ -390,14 +501,15 @@ contract GenericBootloaderTest is Setup {
         Core.Signer[] memory list = _single();
         uint256 deadline = block.timestamp + 1 hours;
         address target = address(implementation);
-        address account = factory.getAddress(list);
-        bytes memory signatures =
-            _by(ecdsaVerifier, _ecdsa(aliceKey, initialImplementation.migrationHash(account, target, "", deadline)));
+        address account = factory.getAddress(list, 0);
+        bytes memory signatures = _pack(
+            _by(ecdsaVerifier, _ecdsa(aliceKey, initialImplementation.migrationHash(account, target, "", deadline)))
+        );
         vm.prank(recipient);
-        factory.create(list);
+        factory.create(list, 0);
         LeanAccount boot = LeanAccount(payable(account));
         vm.expectRevert(Core.AlreadyInitialized.selector);
-        factory.createAndMigrate(list, target, "", deadline, signatures);
+        factory.createAndMigrateWithSig(list, 0, target, "", deadline, signatures);
         vm.prank(bundler);
         boot.migrateSigned(target, "", deadline, signatures);
         assertEq(boot.implementation(), target);
@@ -407,34 +519,34 @@ contract GenericBootloaderTest is Setup {
 
     function test_incompatibleDestinationsRollBackCreation() public {
         Core.Signer[] memory list = _single();
-        address account = factory.getAddress(list);
+        address account = factory.getAddress(list, 0);
         address[3] memory targets = [address(counter), address(_create(list)), address(new DifferentKeystore())];
         uint256 deadline = block.timestamp + 1 hours;
         for (uint256 i; i < targets.length; ++i) {
             address target = targets[i];
             bytes32 hash = initialImplementation.migrationHash(account, target, "", deadline);
-            bytes memory proofs = _by(ecdsaVerifier, _ecdsa(aliceKey, hash));
+            bytes memory proofs = _pack(_by(ecdsaVerifier, _ecdsa(aliceKey, hash)));
             vm.expectRevert(abi.encodeWithSelector(Core.InvalidImplementation.selector, target));
-            factory.createAndMigrate(list, target, "", deadline, proofs);
+            factory.createAndMigrateWithSig(list, 0, target, "", deadline, proofs);
             assertEq(account.code.length, 0);
         }
     }
 
     function test_signedSetupCannotRotateOrNestAMigrationAndCanRetry() public {
         Core.Signer[] memory list = _single();
-        address account = factory.create(list);
+        address account = factory.create(list, 0);
         SetupWallet wallet = new SetupWallet(keystore);
         address target = address(wallet);
         uint256 deadline = block.timestamp + 1 hours;
         bytes memory setup = abi.encodeCall(wallet.changePolicy, ());
         bytes32 hash = initialImplementation.migrationHash(account, target, setup, deadline);
         LeanAccount boot = LeanAccount(payable(account));
-        bytes memory proofs = _by(ecdsaVerifier, _ecdsa(aliceKey, hash));
+        bytes memory proofs = _pack(_by(ecdsaVerifier, _ecdsa(aliceKey, hash)));
         vm.expectRevert(Core.SignersChanged.selector);
         boot.migrateSigned(target, setup, deadline, proofs);
         setup = abi.encodeCall(wallet.nestedMigration, (address(implementation)));
         hash = initialImplementation.migrationHash(account, target, setup, deadline);
-        proofs = _by(ecdsaVerifier, _ecdsa(aliceKey, hash));
+        proofs = _pack(_by(ecdsaVerifier, _ecdsa(aliceKey, hash)));
         vm.expectRevert(Core.UpdateNonceChanged.selector);
         boot.migrateSigned(target, setup, deadline, proofs);
         assertEq(boot.implementation(), address(initialImplementation));
@@ -443,7 +555,7 @@ contract GenericBootloaderTest is Setup {
 
         setup = abi.encodeCall(wallet.setup, (42));
         hash = initialImplementation.migrationHash(account, target, setup, deadline);
-        proofs = _by(ecdsaVerifier, _ecdsa(aliceKey, hash));
+        proofs = _pack(_by(ecdsaVerifier, _ecdsa(aliceKey, hash)));
         vm.prank(recipient);
         boot.migrateSigned(target, setup, deadline, proofs);
         assertEq(boot.implementation(), target);

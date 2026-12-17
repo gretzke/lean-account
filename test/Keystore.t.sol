@@ -218,8 +218,7 @@ contract KeystoreTest is Setup {
         vm.deal(address(account), 1 ether);
         Core.Signer[] memory next = _list(99, 1);
         bytes memory call = abi.encodeCall(keystore.setSigners, (next));
-        PackedUserOperation memory op =
-            _op(address(account), "", abi.encodeCall(account.execute, (address(keystore), 0, call)));
+        PackedUserOperation memory op = _op(address(account), "", _singleCall(address(keystore), 0, call));
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
         _handle(op);
         _assertList(address(account), next);

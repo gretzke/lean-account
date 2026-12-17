@@ -22,6 +22,7 @@ abstract contract FrameSetup is Setup {
     /// LeanAccountWith4337, with its instructions answered by the model.
     LeanAccountWith4337Harness frameCode;
     bytes aliceBytes;
+    bytes32 aliceFrameKeyHash;
     bytes32 aliceWord;
 
     function setUp() public virtual override {
@@ -31,6 +32,7 @@ abstract contract FrameSetup is Setup {
         vm.etch(SECP256K1_VERIFIER, address(new Secp256k1VerifierModel()).code);
         frameCode = new LeanAccountWith4337Harness(entryPoint, frameHelper, model, keystore);
         aliceBytes = abi.encodePacked(alice);
+        aliceFrameKeyHash = keccak256(abi.encode(alice));
         aliceWord = bytes32(uint256(uint160(alice)));
     }
 
@@ -66,24 +68,25 @@ abstract contract FrameSetup is Setup {
     /// v || r || s with v the recovery id. A zero message stands for the signature hash.
     function _proveEcdsa(uint256 privateKey, bytes32 message, bytes32 hash) internal {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(privateKey, hash);
-        model.proofFrame(
-            SECP256K1_VERIFIER, bytes32(uint256(uint160(vm.addr(privateKey)))), message, abi.encodePacked(v - 27, r, s)
-        );
+        model.proofFrame(SECP256K1_VERIFIER, abi.encode(vm.addr(privateKey)), message, abi.encodePacked(v - 27, r, s));
     }
 
     /// The PROOF frame of a leanSphincs signature of `hash`: the proof verifier, the hash of the public key, and
     /// the public key then the signature. It keeps the members of Alice's default signer with this key, so
     /// that _verify can give them.
     function _proveLeanSphincs(LeanSphincsSigner.Key memory key, bytes32 message, bytes32 hash) internal {
-        _remember(_members(alice, key));
+        bytes memory members = _rememberHybrid(alice, key);
+        bytes[] memory memberData = new bytes[](2);
+        memberData[1] = _publicKey(key);
+        claimDataOf[keccak256(members)] = abi.encode(members, memberData);
+        claimDataOf[keccak256(_publicKey(key))] = _publicKey(key);
         bytes memory publicKey = _publicKey(key);
-        model.proofFrame(
-            leanSphincsProof, keccak256(publicKey), message, abi.encodePacked(publicKey, key.sign(hash, 0))
-        );
+        model.proofFrame(leanSphincsProof, publicKey, message, key.sign(hash, 0));
     }
 
     /// The members of the AllOf signers the tests use, by the id of the signer.
     mapping(bytes32 id => bytes members) membersOf;
+    mapping(bytes32 id => bytes data) claimDataOf;
 
     /// What the VERIFY frame of `account` gives for its first signer.
     function _dataOf(address account) internal view returns (bytes memory) {
@@ -94,15 +97,23 @@ abstract contract FrameSetup is Setup {
     /// _remember has seen, and nothing otherwise.
     function _first(IPortableAccountCore.Signer[] memory list) internal view returns (bytes memory) {
         if (list.length == 0) return "";
-        return membersOf[list[0].id];
+        return claimDataOf[list[0].id];
     }
 
     /// The same for every signer of `list`.
     function _each(IPortableAccountCore.Signer[] memory list) internal view returns (bytes[] memory data) {
         data = new bytes[](list.length);
         for (uint256 i; i < list.length; ++i) {
-            data[i] = membersOf[list[i].id];
+            data[i] = claimDataOf[list[i].id];
         }
+    }
+
+    function _rememberHybrid(address owner, LeanSphincsSigner.Key memory key) internal returns (bytes memory members) {
+        members = _remember(_members(owner, key));
+        bytes[] memory memberData = new bytes[](2);
+        memberData[1] = _publicKey(key);
+        claimDataOf[keccak256(members)] = abi.encode(members, memberData);
+        claimDataOf[keccak256(_publicKey(key))] = _publicKey(key);
     }
 
     /// Keep the members of an AllOf signer for _verify.

@@ -25,6 +25,6 @@ contract EcdsaVerifier is IAuthenticator, IFrameVerifier {
         if (data.length != 0) return claims;
         claims = new Claim[](1);
         // forge-lint: disable-next-line(unsafe-typecast): the key is 32 bytes
-        claims[0] = Claim(SECP256K1_FRAME_VERIFIER, bytes32(key));
+        claims[0] = Claim(SECP256K1_FRAME_VERIFIER, key);
     }
 }

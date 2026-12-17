@@ -31,7 +31,7 @@ contract DelegationTest is FrameSetup {
 
     /// The signer an EOA gives itself by default: AllOf over its own ECDSA key, then a leanSphincs key.
     function _signersOf(LeanSphincsSigner.Key memory key) internal returns (IPortableAccountCore.Signer[] memory) {
-        _remember(_members(alice, key));
+        _rememberHybrid(alice, key);
         return _hybridSigners(alice, key);
     }
 
@@ -173,7 +173,7 @@ contract DelegationTest is FrameSetup {
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(1, leanSphincsProof, keccak256(_publicKey(key))));
         sigHash = _begin(alice);
         _proveLeanSphincs(key, 0, sigHash);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         _approved(true, key);
         assertTrue(_senderFrame(recipient, 1 ether, ""));
         assertEq(recipient.balance, 1 ether);
@@ -212,7 +212,7 @@ contract DelegationTest is FrameSetup {
         // the signer is what it was: both keys sign, until the account replaces it
         bytes32 sigHash = _begin(alice);
         _proveLeanSphincs(key, 0, sigHash);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         _approved(true, key);
         IPortableAccountCore.Signer[] memory next = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         assertTrue(_self(abi.encodeCall(LeanAccountBase.setSigners, (next, _each(next)))));
@@ -255,7 +255,7 @@ contract DelegationTest is FrameSetup {
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(1, leanSphincsProof, leanSphincsKey));
         sigHash = _begin(alice);
         _proveLeanSphincs(key, 0, sigHash);
-        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceWord));
+        _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, SECP256K1_VERIFIER, aliceFrameKeyHash));
         // an ordinary transaction, which the ECDSA key can still send while it has its authority: the frame
         // instruction halts
         model.end();

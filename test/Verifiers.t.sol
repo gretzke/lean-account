@@ -3,7 +3,9 @@ pragma solidity ^0.8.28;
 
 import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
 import {IFrameVerifier} from "../src/interfaces/IFrameVerifier.sol";
+import {IAuthenticator} from "../src/interfaces/IAuthenticator.sol";
 import {ILeanSphincs} from "../src/interfaces/ILeanSphincs.sol";
+import {SignerValidation} from "../src/libraries/SignerValidation.sol";
 import {LeanSphincsVerifier} from "../src/verifiers/LeanSphincsVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
@@ -15,6 +17,15 @@ contract VerifiersTest is Setup {
 
     /// The order of secp256k1.
     uint256 constant N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+
+    function test_signerValidation_checksProofButRejectsEmptyKeyEvenOnMagic() public {
+        bytes32 hash = keccak256("estimate");
+        bytes memory signature = DUMMY_ECDSA_SIG;
+        bytes memory data = abi.encodeCall(IAuthenticator.authenticate, (hash, signature));
+        vm.expectCall(address(ecdsaVerifier), data, 1);
+        vm.mockCall(address(ecdsaVerifier), data, abi.encode(bytes32(uint256(1))));
+        assertFalse(SignerValidation.verify(_signer(ecdsaVerifier, ""), hash, signature));
+    }
 
     // ------------------------------------------------------------------ ECDSA
 
@@ -76,7 +87,7 @@ contract VerifiersTest is Setup {
     function test_leanSphincs_keys() public {
         bytes memory publicKey = abi.encodePacked(bytes18(keccak256("seed")), bytes18(keccak256("root")));
         IFrameVerifier frames = IFrameVerifier(address(leanSphincsVerifier));
-        assertEq(frames.frameClaims(abi.encodePacked(keccak256(publicKey)), "").length, 1);
+        assertEq(frames.frameClaims(abi.encodePacked(keccak256(publicKey)), publicKey).length, 1);
         _refusesKey(address(leanSphincsVerifier), abi.encodePacked(bytes32(0)), "zero");
         _refusesKey(address(leanSphincsVerifier), publicKey, "the public key itself");
         _refusesKey(address(leanSphincsVerifier), abi.encodePacked(keccak256(publicKey), hex"00"), "33 bytes");
@@ -126,6 +137,18 @@ contract VerifiersTest is Setup {
             0,
             "zeros"
         );
+    }
+
+    function test_leanSphincs_invalidKeysStillRunVerification() public {
+        bytes32 hash = keccak256("estimate");
+        bytes memory signature = _dummyLeanSphincsSignature();
+        bytes memory data = abi.encodeCall(ILeanSphincs.verify, (0, 0, hash, 0, signature));
+        vm.expectCall(address(leanSphincs), data, 3);
+        // Even a successful backend result cannot authorize an invalid key.
+        vm.mockCall(address(leanSphincs), data, abi.encode(true));
+        assertEq(leanSphincsVerifier.authenticate(hash, bytes.concat(new bytes(36), signature)), bytes32(0));
+        assertEq(leanSphincsVerifier.authenticate(hash, bytes.concat(new bytes(36), signature)), bytes32(0));
+        assertEq(leanSphincsVerifier.authenticate(hash, bytes.concat(new bytes(36), signature)), bytes32(0));
     }
 
     /// The signatures of leanSphincs's reference signer (script/kat.py), each of hash || 0x00000000.
@@ -195,24 +218,36 @@ contract VerifiersTest is Setup {
         bytes memory members = _members(alice, key);
         bytes memory id = abi.encodePacked(keccak256(members));
         IFrameVerifier frames = IFrameVerifier(address(allOf));
-        IFrameVerifier.Claim[] memory claims = frames.frameClaims(id, members);
+        bytes[] memory data = new bytes[](2);
+        data[1] = _publicKey(key);
+        IFrameVerifier.Claim[] memory claims = frames.frameClaims(id, abi.encode(members, data));
         assertEq(claims.length, 2);
         assertEq(claims[0].verifier, SECP256K1_VERIFIER);
-        assertEq(claims[0].key, bytes32(uint256(uint160(alice))));
+        assertEq(claims[0].key, abi.encode(alice));
         assertEq(claims[1].verifier, leanSphincsProof);
-        assertEq(claims[1].key, keccak256(_publicKey(key)));
+        assertEq(claims[1].key, _publicKey(key));
 
-        assertEq(frames.frameClaims(id, "").length, 0, "no members");
-        assertEq(frames.frameClaims(id, _members(makeAddr("bob"), key)).length, 0, "other members");
-        assertEq(frames.frameClaims(id, bytes.concat(members, hex"00")).length, 0, "a byte more");
+        assertEq(frames.frameClaims(id, abi.encode(bytes(""), new bytes[](0))).length, 0, "no members");
+        assertEq(frames.frameClaims(id, abi.encode(_members(makeAddr("bob"), key), data)).length, 0, "other members");
+        assertEq(frames.frameClaims(id, abi.encode(bytes.concat(members, hex"00"), data)).length, 0, "a byte more");
         // A member that is several keys would need data of its own, which a member does not have.
         bytes memory nested = abi.encodePacked(address(allOf), keccak256(members));
-        assertEq(frames.frameClaims(abi.encodePacked(keccak256(nested)), nested).length, 0, "a member of several keys");
+        assertEq(
+            frames.frameClaims(abi.encodePacked(keccak256(nested)), abi.encode(nested, new bytes[](1))).length,
+            0,
+            "a member of several keys"
+        );
         bytes memory noCode = abi.encodePacked(makeAddr("nothing"), bytes32(uint256(1)));
-        assertEq(frames.frameClaims(abi.encodePacked(keccak256(noCode)), noCode).length, 0, "a member with no code");
+        assertEq(
+            frames.frameClaims(abi.encodePacked(keccak256(noCode)), abi.encode(noCode, new bytes[](1))).length,
+            0,
+            "a member with no code"
+        );
         bytes memory refused = abi.encodePacked(address(ecdsaVerifier), keccak256("not an address"));
         assertEq(
-            frames.frameClaims(abi.encodePacked(keccak256(refused)), refused).length, 0, "a member its verifier refuses"
+            frames.frameClaims(abi.encodePacked(keccak256(refused)), abi.encode(refused, new bytes[](1))).length,
+            0,
+            "a member its verifier refuses"
         );
     }
 
@@ -227,11 +262,11 @@ contract VerifiersTest is Setup {
         IFrameVerifier.Claim[] memory claims = ecdsaFrames.frameClaims(aliceId, "");
         assertEq(claims.length, 1);
         assertEq(claims[0].verifier, SECP256K1_VERIFIER);
-        assertEq(claims[0].key, bytes32(aliceId));
-        claims = sphincsFrames.frameClaims(sphincsId, "");
+        assertEq(claims[0].key, aliceId);
+        claims = sphincsFrames.frameClaims(sphincsId, _publicKey(_key("alice")));
         assertEq(claims.length, 1);
         assertEq(claims[0].verifier, leanSphincsProof);
-        assertEq(claims[0].key, bytes32(sphincsId));
+        assertEq(claims[0].key, _publicKey(_key("alice")));
 
         assertEq(ecdsaFrames.frameClaims(aliceId, hex"00").length, 0);
         assertEq(sphincsFrames.frameClaims(sphincsId, hex"00").length, 0);
@@ -258,7 +293,7 @@ contract VerifiersTest is Setup {
         bytes memory id = abi.encodePacked(keccak256(twice));
         bytes memory ecdsa = _ecdsa(aliceKey, hash);
         assertEq(allOf.authenticate(hash, _allOf(twice, _pack(ecdsa, ecdsa))), 0);
-        assertEq(IFrameVerifier(address(allOf)).frameClaims(id, twice).length, 0);
+        assertEq(IFrameVerifier(address(allOf)).frameClaims(id, abi.encode(twice, new bytes[](2))).length, 0);
     }
 
     // ------------------------------------------------------------------ the code
@@ -363,9 +398,10 @@ contract VerifiersTest is Setup {
         LeanSphincsSigner.Key memory key = _key("alice");
         IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, key);
         vm.record();
-        factory.create(initial);
-        factory.create(initial);
-        factory.getAddress(initial);
+        factory.create(initial, 0);
+        factory.create(initial, 42);
+        factory.create(initial, 42);
+        factory.getAddress(initial, 42);
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(factory));
         assertEq(reads.length + writes.length, 0, "CREATE2 factory");
         (reads, writes) = vm.accesses(address(initialImplementation));

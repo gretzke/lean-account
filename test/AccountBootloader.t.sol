@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
 import {TestPaymasterAcceptAll} from "account-abstraction/test/TestPaymasterAcceptAll.sol";
@@ -55,22 +54,26 @@ contract AccountBootloaderTest is Setup {
     }
 
     /// Alice signs only the installation. An existing account independently signs the UserOperation.
-    function _relay(LeanSphincsSigner.Key memory key, address target, bytes memory paymasterAndData)
-        private
-        returns (PackedUserOperation memory op, address predicted)
-    {
+    function _relay(
+        LeanSphincsSigner.Key memory key,
+        uint256 deploymentNonce,
+        address target,
+        bytes memory paymasterAndData
+    ) private returns (PackedUserOperation memory op, address predicted) {
         Core.Signer[] memory initial = _hybridSigners(alice, key);
-        predicted = factory.getAddress(initial);
+        predicted = factory.getAddress(initial, deploymentNonce);
         uint256 deadline = block.timestamp + 1 hours;
         bytes32 digest = initialImplementation.migrationHash(predicted, target, "", deadline);
-        bytes memory install =
-            abi.encodeCall(factory.createAndMigrate, (initial, target, "", deadline, _hybrid(aliceKey, key, digest)));
+        bytes memory install = abi.encodeCall(
+            factory.createAndMigrateWithSig,
+            (initial, deploymentNonce, target, "", deadline, _pack(_hybrid(aliceKey, key, digest)))
+        );
 
         (address owner, uint256 ownerKey) = makeAddrAndKey("relayer");
         Core.Signer[] memory relaySigners = new Core.Signer[](1);
         relaySigners[0] = _signer(ecdsaVerifier, abi.encodePacked(owner));
         address relayer = address(_create(relaySigners));
-        op = _op(relayer, "", abi.encodeCall(BaseAccount.execute, (address(factory), 0, install)));
+        op = _op(relayer, "", _singleCall(address(factory), 0, install));
         // Signature verification for Alice and proxy deployment happen in execution.
         op.accountGasLimits = bytes32((uint256(200_000) << 128) | 1_000_000);
         op.preVerificationGas = 450_000;
@@ -82,7 +85,7 @@ contract AccountBootloaderTest is Setup {
 
     function test_relayerPaysForInstallationThenAliceCanSendHerOwnUserOp() public {
         LeanSphincsSigner.Key memory key = _key("relay");
-        (PackedUserOperation memory op, address predicted) = _relay(key, address(implementation), "");
+        (PackedUserOperation memory op, address predicted) = _relay(key, 0, address(implementation), "");
         uint256 funds = op.sender.balance;
         _handle(op);
         _logGas("relayed installation", op);
@@ -92,7 +95,7 @@ contract AccountBootloaderTest is Setup {
         _assertSigners(account, _hybridSigners(alice, key));
         assertEq(account.updateNonce(), 1);
         assertEq(entryPoint.getNonce(op.sender, 0), 1);
-        assertEq(account.getNonce(), 0);
+        assertEq(entryPoint.getNonce(address(account), 0), 0);
         assertEq(predicted.balance, 0);
         assertGt(beneficiary.balance, 0);
         assertEq(op.sender.balance + entryPoint.balanceOf(op.sender) + beneficiary.balance, funds);
@@ -101,7 +104,7 @@ contract AccountBootloaderTest is Setup {
         op = _pay(account, 1 ether);
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
         _handle(op);
-        assertEq(account.getNonce(), 1);
+        assertEq(entryPoint.getNonce(address(account), 0), 1);
         assertEq(recipient.balance, 1 ether);
     }
 
@@ -109,8 +112,9 @@ contract AccountBootloaderTest is Setup {
         TestPaymasterAcceptAll sponsor = new TestPaymasterAcceptAll(entryPoint);
         sponsor.deposit{value: 1 ether}();
         LeanAccount frames = new LeanAccount(new Core.Signer[](0), frameHelper, keystore);
-        (PackedUserOperation memory op, address predicted) =
-            _relay(_key("sponsor"), address(frames), abi.encodePacked(address(sponsor), uint128(100_000), uint128(0)));
+        (PackedUserOperation memory op, address predicted) = _relay(
+            _key("sponsor"), 0, address(frames), abi.encodePacked(address(sponsor), uint128(100_000), uint128(0))
+        );
         vm.deal(op.sender, 0);
         _handle(op);
         assertEq(LeanAccount(payable(predicted)).implementation(), address(frames));
@@ -120,7 +124,7 @@ contract AccountBootloaderTest is Setup {
     }
 
     function test_expiredInstallationFailsInRelayExecutionAndRollsBackCreation() public {
-        (PackedUserOperation memory op, address predicted) = _relay(_key("expired"), address(implementation), "");
+        (PackedUserOperation memory op, address predicted) = _relay(_key("expired"), 0, address(implementation), "");
         vm.warp(block.timestamp + 1 days);
         _handleFailedExecution(op);
         assertEq(entryPoint.getNonce(op.sender, 0), 1);
@@ -130,7 +134,7 @@ contract AccountBootloaderTest is Setup {
 
     function test_bootloaderCannotBeTheUserOperationSender() public {
         Core.Signer[] memory initial = DefaultVerifiers.hybridSigners(alice, SEED, ROOT);
-        address proxy = factory.create(initial);
+        address proxy = factory.create(initial, 0);
         vm.deal(proxy, 1 ether);
         bytes memory migration = abi.encodeCall(Core.migrate, (address(implementation), ""));
         PackedUserOperation memory op = _op(proxy, "", migration);

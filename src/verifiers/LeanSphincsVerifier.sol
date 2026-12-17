@@ -40,21 +40,21 @@ contract LeanSphincsVerifier is IAuthenticator, IFrameVerifier {
     ///      the public key; the bytes 32 to 35 of the message are the zeros of `m1`. A zero root is not a
     ///      public key: it is an argument left unset.
     function authenticate(bytes32 hash, bytes calldata data) external view returns (bytes32) {
-        if (data.length < PUBLIC_KEY) return 0;
-        bytes calldata publicKey = data[:PUBLIC_KEY];
-        if (bytes18(publicKey[18:]) == 0) return 0;
-        if (!leanSphincs.verify(bytes18(publicKey[:18]), bytes18(publicKey[18:]), hash, 0, data[PUBLIC_KEY:])) {
-            return 0;
-        }
-        return keccak256(publicKey);
+        bool hasKey = data.length >= PUBLIC_KEY;
+        bool validKey = hasKey && bytes18(data[18:PUBLIC_KEY]) != 0;
+        bytes18 seed = validKey ? bytes18(data[:18]) : bytes18(0);
+        bytes18 root = validKey ? bytes18(data[18:PUBLIC_KEY]) : bytes18(0);
+        bytes calldata proof = hasKey ? data[PUBLIC_KEY:] : data[data.length:];
+        bool verified = leanSphincs.verify(seed, root, hash, 0, proof);
+        return validKey && verified ? keccak256(data[:PUBLIC_KEY]) : bytes32(0);
     }
 
     function frameClaims(bytes calldata key, bytes calldata data) external view returns (Claim[] memory claims) {
         // forge-lint: disable-next-line(unsafe-typecast): the key is 32 bytes
         require(key.length == 32 && bytes32(key) != 0, UnsupportedKey());
-        if (data.length != 0) return claims;
+        if (data.length != PUBLIC_KEY || bytes18(data[18:]) == 0 || keccak256(data) != bytes32(key)) return claims;
         claims = new Claim[](1);
         // forge-lint: disable-next-line(unsafe-typecast): the key is 32 bytes
-        claims[0] = Claim(frameVerifier, bytes32(key));
+        claims[0] = Claim(frameVerifier, data);
     }
 }

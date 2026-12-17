@@ -6,11 +6,12 @@ import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 import {LeanAccount} from "./LeanAccount.sol";
 import {IKeystore} from "./interfaces/IKeystore.sol";
 import {IPortableAccountCore as Core} from "./interfaces/IPortableAccountCore.sol";
+import {IUniversalAccountFactory} from "./interfaces/IUniversalAccountFactory.sol";
 
 /// @notice Creates portable accounts at the same address on chains with matching deployments.
 /// @dev Every proxy starts on LeanAccount. The ordered signer list determines the salt.
 ///      Any one signer can choose any compatible destination without changing the address.
-contract UniversalAccountFactory {
+contract UniversalAccountFactory is IUniversalAccountFactory {
     LeanAccount public immutable initialImplementation;
     bytes32 private immutable PROXY_HASH;
 
@@ -23,44 +24,65 @@ contract UniversalAccountFactory {
         );
     }
 
-    function getAddress(Core.Signer[] calldata initial) external view returns (address) {
-        return Create2.computeAddress(_salt(initial), PROXY_HASH);
+    function getAddress(Core.Signer[] calldata initial, uint256 deploymentNonce) external view returns (address) {
+        return Create2.computeAddress(_salt(initial, deploymentNonce), PROXY_HASH);
     }
 
     /// @notice DEFAULT deploy frame. Write only the ERC-1967 implementation slot before fee approval.
-    ///         The account checks the committed list against its own address when supplied.
+    ///         The account checks the committed list and index against its own address when supplied.
     function deploy(bytes32 salt) public returns (address account) {
         account = address(new ERC1967Proxy{salt: salt}(address(initialImplementation), ""));
         emit AccountCreated(account);
     }
 
     /// @notice Eager deployment for a relayer. Never call into an existing wallet.
-    function create(Core.Signer[] calldata initial) external returns (address account) {
-        bytes32 salt = _salt(initial);
+    function create(Core.Signer[] calldata initial, uint256 deploymentNonce) external returns (address account) {
+        bytes32 salt = _salt(initial, deploymentNonce);
         account = Create2.computeAddress(salt, PROXY_HASH);
-        if (account.code.length == 0) _create(initial, salt);
+        if (account.code.length == 0) _create(initial, deploymentNonce, salt);
     }
 
-    /// @notice Deploy and install in one call. An existing account can receive the same proofs directly.
-    function createAndMigrate(
+    /// @inheritdoc IUniversalAccountFactory
+    function createAndMigrateWithSig(
         Core.Signer[] calldata initial,
+        uint256 deploymentNonce,
         address target,
         bytes calldata initData,
         uint256 deadline,
         bytes calldata signature
     ) external returns (address account) {
-        bytes32 salt = _salt(initial);
-        require(Create2.computeAddress(salt, PROXY_HASH).code.length == 0, Core.AlreadyInitialized());
-        account = _create(initial, salt);
+        account = _createFresh(initial, deploymentNonce);
         LeanAccount(payable(account)).migrateSigned(target, initData, deadline, signature);
     }
 
-    function _create(Core.Signer[] calldata initial, bytes32 salt) private returns (address account) {
-        account = deploy(salt);
-        LeanAccount(payable(account)).initializeProxy(initial);
+    /// @inheritdoc IUniversalAccountFactory
+    function createAndMigrateWithClaim(
+        Core.Signer[] calldata initial,
+        uint256 deploymentNonce,
+        address target,
+        bytes calldata initData,
+        uint256 deadline,
+        bytes[] calldata claimData
+    ) external returns (address account) {
+        account = _createFresh(initial, deploymentNonce);
+        LeanAccount(payable(account)).migrateWithClaim(target, initData, deadline, claimData);
     }
 
-    function _salt(Core.Signer[] calldata initial) private view returns (bytes32) {
+    function _createFresh(Core.Signer[] calldata initial, uint256 deploymentNonce) private returns (address) {
+        bytes32 salt = _salt(initial, deploymentNonce);
+        require(Create2.computeAddress(salt, PROXY_HASH).code.length == 0, Core.AlreadyInitialized());
+        return _create(initial, deploymentNonce, salt);
+    }
+
+    function _create(Core.Signer[] calldata initial, uint256 deploymentNonce, bytes32 salt)
+        private
+        returns (address account)
+    {
+        account = deploy(salt);
+        LeanAccount(payable(account)).initializeProxy(initial, deploymentNonce);
+    }
+
+    function _salt(Core.Signer[] calldata initial, uint256 deploymentNonce) private view returns (bytes32) {
         require(initial.length != 0, Core.NoSigners());
         for (uint256 i; i < initial.length; ++i) {
             Core.Signer calldata signer = initial[i];
@@ -70,6 +92,6 @@ contract UniversalAccountFactory {
                 require(signer.id != initial[j].id, Core.DuplicateSigner(signer.authenticator, signer.id));
             }
         }
-        return keccak256(abi.encode(initial));
+        return keccak256(abi.encode(initial, deploymentNonce));
     }
 }

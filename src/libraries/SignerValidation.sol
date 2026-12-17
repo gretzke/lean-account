@@ -11,6 +11,31 @@ library SignerValidation {
         return _ask(authenticator, abi.encodeCall(IAuthenticator.authenticate, (hash, data)));
     }
 
+    function validate(IPortableAccountCore.Signer[] memory list, bytes calldata signatures, bytes32 hash)
+        internal
+        view
+        returns (uint256)
+    {
+        if (list.length == 0) return 1;
+        bool valid = true;
+        uint256 offset;
+        for (uint256 i; i < list.length; ++i) {
+            if (signatures.length < offset + 2) return 1;
+            uint256 end = offset + 2 + uint16(bytes2(signatures[offset:offset + 2]));
+            if (signatures.length < end) return 1;
+            bytes calldata proof = signatures[offset + 2:end];
+            if (proof.length < 20) {
+                valid = false;
+            } else if (
+                address(bytes20(proof[:20])) != list[i].authenticator || !verifyCalldata(list[i], hash, proof[20:])
+            ) {
+                valid = false;
+            }
+            offset = end;
+        }
+        return valid && offset == signatures.length ? 0 : 1;
+    }
+
     /// @dev Whether `signer` signed `hash`: its authenticator answers `proof` with the signer's id.
     function verify(IPortableAccountCore.Signer memory signer, bytes32 hash, bytes memory proof)
         internal

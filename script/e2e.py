@@ -15,8 +15,9 @@ lib/lean-sphincs/evm/sphincs.py (about a minute for key generation and some seco
     PRIVATE_KEY                a test key that pays for setup and funds the account and fallback handleOps sender
     UNIVERSAL_ACCOUNT_FACTORY  the UniversalAccountFactory address from Deploy.s.sol
     IMPLEMENTATION             the LeanAccountWith4337 migration target
+    DEPLOYMENT_NONCE           optional uint256 account index for these keys (defaults to 0)
     BUNDLER_URL                optional ERC-4337 bundler for the installed wallet's EntryPoint
-    E2E_STATE                  optional file of the account's keys (another file is another account)
+    E2E_STATE                  optional file of keys, reusable across account indices
     RECIPIENT                  optional payment recipient (defaults to the address of PRIVATE_KEY)
 
 The keys of the account are made on the first run and kept in script/.e2e.json (not committed): throwaway keys of a
@@ -39,15 +40,17 @@ RPC = os.environ.get("RPC_URL") or sys.exit("RPC_URL is not set")
 FUNDER_KEY = os.environ.get("PRIVATE_KEY") or sys.exit("PRIVATE_KEY is not set")
 FACTORY = os.environ.get("UNIVERSAL_ACCOUNT_FACTORY") or sys.exit("UNIVERSAL_ACCOUNT_FACTORY is not set")
 IMPLEMENTATION = os.environ.get("IMPLEMENTATION") or sys.exit("IMPLEMENTATION is not set")
+DEPLOYMENT_NONCE = os.environ.get("DEPLOYMENT_NONCE", "0")
 BUNDLER = os.environ.get("BUNDLER_URL")
 # Deploy.s.sol checks these addresses and their code against DefaultVerifiers.sol.
-ECDSA = "0xCF749998F23C183CB4718cA715aF6639a9Bb9B40"
-LEAN_SPHINCS = "0xE50039Cc8b9e6fe6D48F6e053DB6517e03a6717c"
-ALL_OF = "0xa4f9b2c0a39dC719814dE64a9389fd90eAe96F4e"
+ECDSA = "0xe54503d0e325b048C566aCb98b44E2Eb9f6967AB"
+LEAN_SPHINCS = "0xeF51D73af8E700249799331685890D3a5F2E2034"
+ALL_OF = "0x2f1c18c1a04216747baaee8ce6e47767f1f2D771"
 # A signer: id, config, authenticator.
 SIGNERS = "(bytes32,bytes12,address)[]"
 NO_CONFIG = "0x" + "00" * 12
 OP = "(address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)"
+BATCH_MODE = "0x01" + "00" * 31  # ERC-7821 atomic batch without opData
 USER_OPERATION_EVENT = "0x49628fd1471006c1482da88028e9ce4dbb080b815c9b0344d39e5a8e6ec1419f"
 GWEI = 10**9
 
@@ -99,7 +102,7 @@ class Account:
         self.members = (bytes.fromhex(ECDSA[2:]) + bytes(12) + bytes.fromhex(self.owner[2:])
                         + bytes.fromhex(LEAN_SPHINCS[2:]) + bytes.fromhex(self.pq_id[2:]))
         self.initial = "[(%s,%s,%s)]" % (cast("keccak", "0x" + self.members.hex()), NO_CONFIG, ALL_OF)
-        self.address = call(FACTORY, "getAddress(%s)(address)" % SIGNERS, self.initial)
+        self.address = call(FACTORY, "getAddress(%s,uint256)(address)" % SIGNERS, self.initial, DEPLOYMENT_NONCE)
 
     def implementation(self):
         if cast("code", self.address, "--rpc-url", RPC) == "0x":
@@ -124,13 +127,14 @@ class Account:
         setup = (IMPLEMENTATION, "0x", deadline)
         digest = call(self.initial_implementation, "migrationHash(address,address,bytes,uint256)(bytes32)",
                       self.address, *setup)
-        signatures = self.signatures(digest, both=True)
+        proof = bytes.fromhex(self.signatures(digest, both=True)[2:])
+        signatures = "0x" + (len(proof).to_bytes(2, "big") + proof).hex()
         if current is None:
-            args = (FACTORY, "createAndMigrate(%s,address,bytes,uint256,bytes)" % SIGNERS, self.initial)
+            args = (FACTORY, "createAndMigrateWithSig(%s,uint256,address,bytes,uint256,bytes)" % SIGNERS, self.initial, DEPLOYMENT_NONCE)
         else:
             # A proxy can be deployed from the signer commitment before the keys are published.
             if not self.has_signers():
-                cast("send", self.address, "initializeProxy(%s)" % SIGNERS, self.initial,
+                cast("send", self.address, "initializeProxy(%s,uint256)" % SIGNERS, self.initial, DEPLOYMENT_NONCE,
                      "--private-key", FUNDER_KEY, "--rpc-url", RPC)
             args = (self.address, "migrateSigned(address,bytes,uint256,bytes)")
         receipt = json.loads(cast("send", *args, *setup, signatures, "--private-key", FUNDER_KEY,
@@ -236,9 +240,12 @@ def send(account, what, call_data, verification_gas, call_gas, both, update=b"")
 
 
 def main():
+    if call(IMPLEMENTATION, "supportsExecutionMode(bytes32)(bool)", BATCH_MODE) != "true":
+        sys.exit("the wallet does not support ERC-7821 batches without opData")
     account = Account()
     funder = cast("wallet", "address", "--private-key", FUNDER_KEY)
-    print("account %s (ECDSA key %s, leanSphincs key 0x%s)" % (account.address, account.owner, account.pk.hex()))
+    print("account %s at index %s (ECDSA key %s, leanSphincs key 0x%s)" %
+          (account.address, DEPLOYMENT_NONCE, account.owner, account.pk.hex()))
     print("EntryPoint %s, bundler: %s" % (account.entry_point, "yes" if BUNDLER else "no"))
 
     current = account.implementation()

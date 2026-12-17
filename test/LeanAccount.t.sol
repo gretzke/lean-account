@@ -8,6 +8,10 @@ import {BaseAccount} from "account-abstraction/core/BaseAccount.sol";
 import {SIG_VALIDATION_FAILED, SIG_VALIDATION_SUCCESS} from "account-abstraction/core/Helpers.sol";
 import {IEntryPoint} from "account-abstraction/interfaces/IEntryPoint.sol";
 import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOperation.sol";
+import {Account as OZAccount} from "@openzeppelin/contracts/account/Account.sol";
+import {ERC7821} from "@openzeppelin/contracts/account/extensions/draft-ERC7821.sol";
+import {Execution} from "@openzeppelin/contracts/interfaces/draft-IERC7579.sol";
+import {IERC7821} from "@openzeppelin/contracts/interfaces/draft-IERC7821.sol";
 import {IERC1967} from "@openzeppelin/contracts/interfaces/IERC1967.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
@@ -28,7 +32,7 @@ contract RevertingVerifier is IAuthenticator, IFrameVerifier {
 
     function frameClaims(bytes calldata, bytes calldata) external pure returns (Claim[] memory claims) {
         claims = new Claim[](1);
-        claims[0] = Claim(address(0x81a3), bytes32(uint256(1)));
+        claims[0] = Claim(address(0x81a3), abi.encode(uint256(1)));
     }
 }
 
@@ -137,25 +141,22 @@ contract LeanAccountTest is Setup {
 
     // ------------------------------------------------------------------ the default account, through the EntryPoint
 
-    function test_handleOps_executeAndExecuteBatch() public {
+    function test_handleOps_erc7821SingleAndMultipleCalls() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         LeanAccountWith4337 account = _aliceAccount(key);
 
-        PackedUserOperation memory op = _op(
-            address(account),
-            "",
-            abi.encodeCall(BaseAccount.execute, (address(counter), 0, abi.encodeCall(Counter.increment, ())))
-        );
+        PackedUserOperation memory op =
+            _op(address(account), "", _singleCall(address(counter), 0, abi.encodeCall(Counter.increment, ())));
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
         _handle(op);
         _logGas("handleOps, one call from a default account", op);
         assertEq(counter.count(), 1);
 
-        BaseAccount.Call[] memory calls = new BaseAccount.Call[](3);
-        calls[0] = BaseAccount.Call(address(counter), 0, abi.encodeCall(Counter.increment, ()));
-        calls[1] = BaseAccount.Call(address(counter), 1 wei, abi.encodeCall(Counter.increment, ()));
-        calls[2] = BaseAccount.Call(recipient, 2 ether, "");
-        op = _op(address(account), "", abi.encodeCall(BaseAccount.executeBatch, (calls)));
+        Execution[] memory calls = new Execution[](3);
+        calls[0] = Execution(address(counter), 0, abi.encodeCall(Counter.increment, ()));
+        calls[1] = Execution(address(counter), 1 wei, abi.encodeCall(Counter.increment, ()));
+        calls[2] = Execution(recipient, 2 ether, "");
+        op = _op(address(account), "", _batch(calls));
         assertEq(op.nonce, 1);
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
         _handle(op);
@@ -203,7 +204,49 @@ contract LeanAccountTest is Setup {
         assertEq(recipient.balance, 1 ether);
     }
 
-    function test_validateUserOp_stopsAfterBadFirstSignature() public {
+    function test_erc7821OnlySupportsAtomicBatchesWithoutOpData() public {
+        bytes32 withOpData = hex"01000000000078210001";
+        assertTrue(implementation.supportsExecutionMode(BATCH_MODE));
+        assertFalse(implementation.supportsExecutionMode(withOpData));
+        assertFalse(implementation.supportsExecutionMode(hex"01000000000078210002"));
+        assertFalse(implementation.supportsExecutionMode(bytes32(0)));
+        assertTrue(implementation.supportsExecution4337(address(entryPoint), IERC7821.execute.selector));
+        assertFalse(implementation.supportsExecution4337(alice, IERC7821.execute.selector));
+
+        vm.prank(address(entryPoint));
+        vm.expectRevert(ERC7821.UnsupportedExecutionMode.selector);
+        implementation.execute(withOpData, abi.encode(new Execution[](0), hex"1234"));
+    }
+
+    function test_legacyExecutionSelectorsRemoved() public {
+        bytes[2] memory legacy = [
+            abi.encodeCall(BaseAccount.execute, (recipient, 0, "")),
+            abi.encodeCall(BaseAccount.executeBatch, (new BaseAccount.Call[](0)))
+        ];
+        for (uint256 i; i < legacy.length; ++i) {
+            assertFalse(implementation.supportsExecution4337(address(entryPoint), bytes4(legacy[i])));
+            vm.prank(address(entryPoint));
+            (bool ok,) = address(implementation).call(legacy[i]);
+            assertFalse(ok);
+        }
+    }
+
+    function test_erc7821BubblesFailureAndRollsBackEarlierCalls() public {
+        LeanAccountWith4337 account = _aliceAccount(_key("alice"));
+        Execution[] memory calls = new Execution[](2);
+        calls[0] = Execution(recipient, 1 ether, "");
+        calls[1] = Execution(
+            address(0),
+            0,
+            abi.encodeCall(account.setSigners4337, (new IPortableAccountCore.Signer[](0), new bytes[](0)))
+        );
+        vm.prank(address(entryPoint));
+        vm.expectRevert(IPortableAccountCore.NoSigners.selector);
+        account.execute(BATCH_MODE, abi.encode(calls));
+        assertEq(recipient.balance, 0);
+    }
+
+    function test_validateUserOp_checksAllAfterBadFirstSignature() public {
         IAuthenticator second = new RevertingVerifier();
         bytes memory members = bytes.concat(_member(ecdsaVerifier, abi.encodePacked(alice)), _member(second, hex"01"));
         IPortableAccountCore.Signer[] memory list = new IPortableAccountCore.Signer[](1);
@@ -212,7 +255,7 @@ contract LeanAccountTest is Setup {
 
         PackedUserOperation memory op = _op(address(account), "", "");
         op.signature = _by(allOf, _allOf(members, _pack(new bytes(65), hex"00")));
-        vm.expectCall(address(second), abi.encodePacked(IAuthenticator.authenticate.selector), 0);
+        vm.expectCall(address(second), abi.encodePacked(IAuthenticator.authenticate.selector), 1);
         vm.prank(address(entryPoint));
         assertEq(account.validateUserOp(op, bytes32(0), 0), SIG_VALIDATION_FAILED);
     }
@@ -250,7 +293,7 @@ contract LeanAccountTest is Setup {
         LeanAccountWith4337 account = _aliceAccount(key);
         PackedUserOperation memory op = _pay(account, 1 ether);
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
-        op.callData = abi.encodeCall(BaseAccount.execute, (recipient, 2 ether, ""));
+        op.callData = _singleCall(recipient, 2 ether, "");
         _expectFailedOp("AA24 signature error");
         _handle(op);
     }
@@ -655,30 +698,27 @@ contract LeanAccountTest is Setup {
         PackedUserOperation memory op;
         op.sender = address(account);
         op.signature = _hybrid(aliceKey, key, userOpHash);
-        BaseAccount.Call[] memory calls = new BaseAccount.Call[](1);
-        calls[0] = BaseAccount.Call(recipient, 1 ether, "");
+        Execution[] memory calls = new Execution[](1);
+        calls[0] = Execution(recipient, 1 ether, "");
 
         address[4] memory callers = [address(this), address(account), address(factory), alice];
         for (uint256 i = 0; i < callers.length; i++) {
             bytes memory denied = abi.encodeWithSelector(
-                BaseAccount.NotFromEntryPoint.selector, callers[i], address(account), address(entryPoint)
+                LeanAccountWith4337.NotFromEntryPoint.selector, callers[i], address(account), address(entryPoint)
             );
             vm.expectRevert(denied);
             vm.prank(callers[i]);
             account.validateUserOp(op, userOpHash, 0);
-            vm.expectRevert(denied);
+            vm.expectRevert(abi.encodeWithSelector(OZAccount.AccountUnauthorized.selector, callers[i]));
             vm.prank(callers[i]);
-            account.execute(recipient, 1 ether, "");
-            vm.expectRevert(denied);
-            vm.prank(callers[i]);
-            account.executeBatch(calls);
+            account.execute(BATCH_MODE, abi.encode(calls));
         }
         assertEq(recipient.balance, 0);
 
         vm.prank(address(entryPoint));
         assertEq(account.validateUserOp(op, userOpHash, 0), SIG_VALIDATION_SUCCESS);
         vm.prank(address(entryPoint));
-        account.execute(recipient, 1 ether, "");
+        account.execute(BATCH_MODE, abi.encode(calls));
         assertEq(recipient.balance, 1 ether);
     }
 
@@ -762,7 +802,7 @@ contract LeanAccountTest is Setup {
         assertEq(_validate(account, userOpHash, junk), SIG_VALIDATION_FAILED);
     }
 
-    /// Bytes of the shape of the two signatures: both verifiers run to their end, and the account refuses.
+    /// The account passes correctly framed random bytes to both verifiers and refuses the operation.
     function testFuzz_validateUserOp_failsOnAnyBytesOfTheRightShape(
         address owner,
         bytes18 pkSeed,
@@ -868,10 +908,7 @@ contract LeanAccountTest is Setup {
         PackedUserOperation memory op = _op(
             address(account),
             "",
-            abi.encodeCall(
-                BaseAccount.execute,
-                (address(entryPoint), 0, abi.encodeCall(entryPoint.withdrawTo, (recipient, 1 ether)))
-            )
+            _singleCall(address(entryPoint), 0, abi.encodeCall(entryPoint.withdrawTo, (recipient, 1 ether)))
         );
         op.signature = _hybrid(aliceKey, key, entryPoint.getUserOpHash(op));
         _handle(op);
@@ -882,6 +919,47 @@ contract LeanAccountTest is Setup {
 
     // ------------------------------------------------------------------ the reference signer
 
+    function _referenceVector(string memory json, uint256 index)
+        private
+        pure
+        returns (bytes18 pkSeed, bytes18 pkRoot, bytes32 hash, bytes memory signature)
+    {
+        string memory at = string.concat(".vectors[", vm.toString(index), "].");
+        pkSeed = bytes18(vm.parseJsonBytes(json, string.concat(at, "pkSeed")));
+        pkRoot = bytes18(vm.parseJsonBytes(json, string.concat(at, "pkRoot")));
+        hash = vm.parseJsonBytes32(json, string.concat(at, "userOpHash"));
+        signature = vm.parseJsonBytes(json, string.concat(at, "signature"));
+    }
+
+    function test_validateUserOp_dummySignaturesTrackValidGasForReferenceVector() public {
+        (bytes18 pkSeed, bytes18 pkRoot, bytes32 hash, bytes memory pq) = _referenceVector(vm.readFile(KAT), 0);
+        LeanAccountWith4337 account = _create(DefaultVerifiers.hybridSigners(alice, pkSeed, pkRoot));
+        bytes memory ecdsa = _ecdsa(aliceKey, hash);
+        bytes memory dummyPq = bytes.concat(abi.encodePacked(pkSeed, pkRoot), _dummyLeanSphincsSignature());
+        pq = bytes.concat(abi.encodePacked(pkSeed, pkRoot), pq);
+        bytes memory members = DefaultVerifiers.hybridMembers(alice, pkSeed, pkRoot);
+
+        // Check each dummy on its own. The first call also warms both verifiers outside --isolate.
+        assertEq(_validate(account, hash, _by(allOf, _allOf(members, _pack(ecdsa, dummyPq)))), SIG_VALIDATION_FAILED);
+        assertEq(
+            _validate(account, hash, _by(allOf, _allOf(members, _pack(DUMMY_ECDSA_SIG, pq)))), SIG_VALIDATION_FAILED
+        );
+        uint256 dummyEcdsaGas = vm.lastCallGas().gasTotalUsed;
+        assertEq(
+            _validate(account, hash, _by(allOf, _allOf(members, _pack(DUMMY_ECDSA_SIG, dummyPq)))),
+            SIG_VALIDATION_FAILED
+        );
+        uint256 dummyGas = vm.lastCallGas().gasTotalUsed;
+        assertEq(_validate(account, hash, _by(allOf, _allOf(members, _pack(ecdsa, pq)))), SIG_VALIDATION_SUCCESS);
+        uint256 validGas = vm.lastCallGas().gasTotalUsed;
+
+        emit log_named_uint("validateUserOp, dummy ECDSA", dummyEcdsaGas);
+        emit log_named_uint("validateUserOp, two dummy signatures", dummyGas);
+        emit log_named_uint("validateUserOp, two valid signatures", validGas);
+        assertApproxEqRel(dummyEcdsaGas, validGas, 0.02e18);
+        assertApproxEqRel(dummyGas, validGas, 0.02e18);
+    }
+
     /// The signatures of leanSphincs's reference signer (script/kat.py), each of the message
     /// userOpHash || 0x00000000 under a key of the standard profile: an account of that key alone accepts them,
     /// and a default account accepts them with Alice's ECDSA signature.
@@ -890,11 +968,7 @@ contract LeanAccountTest is Setup {
         assertEq(vm.parseJsonBytes(json, ".messageSuffix"), hex"00000000");
         uint256 count;
         for (; vm.keyExistsJson(json, string.concat(".vectors[", vm.toString(count), "]")); count++) {
-            string memory at = string.concat(".vectors[", vm.toString(count), "].");
-            bytes18 pkSeed = bytes18(vm.parseJsonBytes(json, string.concat(at, "pkSeed")));
-            bytes18 pkRoot = bytes18(vm.parseJsonBytes(json, string.concat(at, "pkRoot")));
-            bytes32 userOpHash = vm.parseJsonBytes32(json, string.concat(at, "userOpHash"));
-            bytes memory signature = vm.parseJsonBytes(json, string.concat(at, "signature"));
+            (bytes18 pkSeed, bytes18 pkRoot, bytes32 userOpHash, bytes memory signature) = _referenceVector(json, count);
             assertEq(signature.length, LEAN_SPHINCS_SIGNATURE);
             bytes memory publicKey = abi.encodePacked(pkSeed, pkRoot);
             bytes memory proof = bytes.concat(publicKey, signature);

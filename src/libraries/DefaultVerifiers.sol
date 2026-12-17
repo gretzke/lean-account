@@ -7,10 +7,10 @@ import {IPortableAccountCore as Core} from "../interfaces/IPortableAccountCore.s
 /// @dev Zero-salt CREATE2 deployments from script/Deploy.s.sol. These are EVM contracts.
 ///      The leanSPHINCS adapter's runtime also commits to its EVM and native verifier addresses.
 library DefaultVerifiers {
-    IAuthenticator internal constant ECDSA = IAuthenticator(0xCF749998F23C183CB4718cA715aF6639a9Bb9B40);
-    IAuthenticator internal constant LEAN_SPHINCS = IAuthenticator(0xE50039Cc8b9e6fe6D48F6e053DB6517e03a6717c);
-    address internal constant LEAN_SPHINCS_EVM = 0x385d97C2528f33Dd0b069Ef7b48201AcF932EFf5;
-    IAuthenticator internal constant ALL_OF = IAuthenticator(0xa4f9b2c0a39dC719814dE64a9389fd90eAe96F4e);
+    IAuthenticator internal constant ECDSA = IAuthenticator(0xe54503d0e325b048C566aCb98b44E2Eb9f6967AB);
+    IAuthenticator internal constant LEAN_SPHINCS = IAuthenticator(0xeF51D73af8E700249799331685890D3a5F2E2034);
+    address internal constant LEAN_SPHINCS_EVM = 0x7d958f195d9198f6C7baEd30e4b440Afa33aC80e;
+    IAuthenticator internal constant ALL_OF = IAuthenticator(0x2f1c18c1a04216747baaee8ce6e47767f1f2D771);
 
     error UnexpectedVerifierCode(address verifier);
 
@@ -57,16 +57,16 @@ library DefaultVerifiers {
     }
 
     function checkAllOf() internal view {
-        _check(address(ALL_OF), 0x635f019b0c6c02f2856d33ce70dbaf9c5a2bcb3dd3421a407b35b37f5a39df5d);
+        _check(address(ALL_OF), 0x40fbf27ba9aa61c6af313d389de8f146cd13e30a384828036a35f8773a0a9033);
     }
 
     function checkEcdsa() internal view {
-        _check(address(ECDSA), 0xaf7c20a18eac345b2a77ffa44d973f99c7f78a035682e6ae1c9a7fa22205d185);
+        _check(address(ECDSA), 0xa66ac4fe43fa0f5beae886087dfcfad0b9d1d50a92eb345ef88055f3d8a3c952);
     }
 
     function checkLeanSphincs() internal view {
-        _check(address(LEAN_SPHINCS), 0xe08991ef559a30aaad63cf5ac000169789f8489782f01821c6216d411b9a7aa4);
-        _check(LEAN_SPHINCS_EVM, 0x28f81569257ca8e2e8f37bf63a4c6e4e92aa00bacdadf6b932650fdc2c8e5125);
+        _check(address(LEAN_SPHINCS), 0x37cd56db575d131fffbcd235171ff180034fcd4550969de46ced4e328117ab8b);
+        _check(LEAN_SPHINCS_EVM, 0x061b0b4ddc34ba1a629a8afbffa16f20217cd825bc654a5a2b5db5699b7b4a4a);
     }
 
     function _check(address verifier, bytes32 expected) private view {
