@@ -230,6 +230,7 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         require(signer.config == 0 && claims.length != 0, InvalidKey(signer.authenticator, signer.id));
         for (uint256 i; i < claims.length; ++i) {
             IFrameVerifier.Claim memory claim = claims[i];
+            require(claim.key.length >= 32 && claim.key.length <= 64, InvalidKey(signer.authenticator, signer.id));
             require(
                 _hasClaim(claim.verifier, claim.key, sigHash), MissingClaim(i, claim.verifier, keccak256(claim.key))
             );
@@ -250,7 +251,7 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
 
     function _hasClaim(address verifier, bytes memory key, bytes32 digest) private view returns (bool) {
         // HASCLAIM compares the entire resolved claim, including both length bytes.
-        // forge-lint: disable-next-line(unsafe-typecast): _checkKey limits the key to 64 bytes.
+        // forge-lint: disable-next-line(unsafe-typecast): _requireClaims limits the key to 64 bytes.
         uint8 keyLength = uint8(key.length);
         bytes memory input = abi.encodePacked(uint8(3), uint256(uint160(verifier)), keyLength, uint8(32), key, digest);
         return _instruction(input) == bytes32(uint256(1));

@@ -10,7 +10,7 @@ library DefaultVerifiers {
     IAuthenticator internal constant ECDSA = IAuthenticator(0xe54503d0e325b048C566aCb98b44E2Eb9f6967AB);
     IAuthenticator internal constant LEAN_SPHINCS = IAuthenticator(0xeF51D73af8E700249799331685890D3a5F2E2034);
     address internal constant LEAN_SPHINCS_EVM = 0x7d958f195d9198f6C7baEd30e4b440Afa33aC80e;
-    IAuthenticator internal constant ALL_OF = IAuthenticator(0x2f1c18c1a04216747baaee8ce6e47767f1f2D771);
+    IAuthenticator internal constant ALL_OF = IAuthenticator(0x1887F011fc638bDA99698990E155b31e6f1D5F1D);
 
     error UnexpectedVerifierCode(address verifier);
 
@@ -57,7 +57,7 @@ library DefaultVerifiers {
     }
 
     function checkAllOf() internal view {
-        _check(address(ALL_OF), 0x40fbf27ba9aa61c6af313d389de8f146cd13e30a384828036a35f8773a0a9033);
+        _check(address(ALL_OF), 0xdfaee7242f952f83d394c4dd59eece687c5f8d7c63a043140876a0ea4a129b6a);
     }
 
     function checkEcdsa() internal view {

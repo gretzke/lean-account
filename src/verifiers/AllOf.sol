@@ -7,10 +7,18 @@ import {IFrameVerifier} from "../interfaces/IFrameVerifier.sol";
 import {SignerValidation} from "../libraries/SignerValidation.sol";
 
 /// @title AllOf
-/// @notice An ordered list of authenticator and id pairs that must all sign.
+/// @notice Several keys as one key, which signs when every member has signed. A member is
+///         authenticator (20 bytes) || id (32 bytes). The key id is the Keccak-256 hash of the ordered
+///         members, fixing which keys sign and under which authenticators.
+/// @dev    The Keystore holds only the id, so members travel with every use. Authentication data is
+///         count (1 byte) || members || for each member: length (2 bytes, big-endian) || its data.
+///         Frames data is abi.encode(bytes members, bytes[] memberData). Each member receives its own
+///         claim data, such as a leanSPHINCS public key. Duplicate members cannot authenticate and duplicate
+///         claims across members return an empty list, so one proof cannot count twice.
 contract AllOf is IAuthenticator, IFrameVerifier {
     uint256 private constant MEMBER = 52;
 
+    /// @inheritdoc IAuthenticator
     function authenticate(bytes32 hash, bytes calldata data) external view returns (bytes32) {
         if (data.length == 0) return 0;
         uint256 membersEnd = 1 + uint8(data[0]) * MEMBER;
@@ -34,6 +42,7 @@ contract AllOf is IAuthenticator, IFrameVerifier {
         return valid && offset == data.length ? keccak256(data[1:membersEnd]) : bytes32(0);
     }
 
+    /// @inheritdoc IFrameVerifier
     function frameClaims(bytes calldata key, bytes calldata data) external view returns (Claim[] memory claims) {
         require(key.length == 32 && bytes32(key) != 0, UnsupportedKey());
         if (data.length == 0) return claims;
