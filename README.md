@@ -497,7 +497,7 @@ execution-time migration route because `SETSELFDELEGATE` takes effect at the end
 
 This implementation targets the [December 17 EIP-8141 draft](https://github.com/ethereum/EIPs/blob/17e50434e1fa956e166e6904da52d7d704b8ed87/EIPS/eip-8141.md).
 The helper passes `HASCLAIM(verifier, offset, length)` a memory slice containing
-`uint8(key.length) || uint8(32) || key || digest`. The adapter supplies a nonzero 32–64 byte claim key.
+`uint8(key.length) || uint8(32) || key || digest`. The adapter supplies a 32–64 byte claim key.
 Both native schemes use 32-byte messages. Claim errors identify the key by its Keccak-256 hash.
 
 A `PROOF` frame proves a `(verifier, key, message)` claim. For an operation, its zero message selects the
