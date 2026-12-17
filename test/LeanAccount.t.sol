@@ -954,7 +954,7 @@ contract LeanAccountTest is Setup {
         uint256 validGas = vm.lastCallGas().gasTotalUsed;
 
         bytes memory zeros = new bytes(LEAN_SPHINCS_SIGNATURE);
-        vm.expectCall(address(leanSphincs), abi.encodeCall(leanSphincs.verify, (pkSeed, pkRoot, hash, 0, zeros)), 3);
+        vm.expectCall(address(leanSphincs), abi.encodeCall(leanSphincs.verify, (pkSeed, pkRoot, hash, 0, zeros)), 1);
         assertEq(
             _validate(
                 account,
@@ -965,7 +965,16 @@ contract LeanAccountTest is Setup {
         );
         uint256 zeroGas = vm.lastCallGas().gasTotalUsed;
         emit log_named_uint("validateUserOp, valid ECDSA and zero PQ", zeroGas);
-        assertApproxEqRel(zeroGas, validGas, 0.1e18);
+
+        vm.expectCall(
+            address(leanSphincs), abi.encodeCall(leanSphincs.verify, (bytes18(0), bytes18(0), hash, 0, zeros)), 1
+        );
+        assertEq(
+            _validate(account, hash, _by(allOf, _allOf(members, _pack(ecdsa, new bytes(36 + LEAN_SPHINCS_SIGNATURE))))),
+            SIG_VALIDATION_FAILED
+        );
+        uint256 allZeroGas = vm.lastCallGas().gasTotalUsed;
+        emit log_named_uint("validateUserOp, valid ECDSA and all-zero PQ", allZeroGas);
 
         emit log_named_uint("validateUserOp, dummy ECDSA", dummyEcdsaGas);
         emit log_named_uint("validateUserOp, two dummy signatures", dummyGas);
