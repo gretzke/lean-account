@@ -69,7 +69,7 @@ contract LeanAccount is LeanAccountBase {
     }
 
     /// @notice The same authorization works at creation or on a previously deployed bootloader proxy.
-    ///         `signature` is authenticator (20 bytes) || data, from one signer of the list.
+    ///         `signature` contains a length-prefixed Keystore-format proof for each initial row.
     function migrateSigned(address target, bytes calldata initData, uint256 deadline, bytes calldata signature)
         external
     {
@@ -79,7 +79,7 @@ contract LeanAccount is LeanAccountBase {
         this.migrate(target, initData);
     }
 
-    /// @notice Install a wallet using one native Frames claim per initial signer over migrationHash.
+    /// @notice Install a wallet using every native Frames claim of each initial signer over migrationHash.
     /// @dev The relay's transaction approval alone cannot authorize an installation.
     function migrateWithClaim(address target, bytes calldata initData, uint256 deadline, bytes[] calldata claimData)
         external

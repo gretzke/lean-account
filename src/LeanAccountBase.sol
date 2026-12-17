@@ -132,7 +132,7 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
 
     /// @notice Approve execution, payment, or both, as requested by the current frame. `id` is the id of the
     ///         one signer whose claims the transaction proves, and `data` is what its authenticator needs to
-    ///         name them: nothing for a single key, the members for AllOf.
+    ///         name them, including key material committed by the id but not stored in the row.
     /// @dev It reads one slot of the Keystore: the row of that signer.
     function verifyFrame(bytes32 id, bytes calldata data) external {
         require(msg.sender == FRAME_ENTRY_POINT, NotFrameEntryPoint());

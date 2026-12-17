@@ -23,9 +23,9 @@ The Keystore names no transport. [ERC-4337](./eip-4337.md) accounts and [EIP-814
 
 A seed phrase carries a plain account to any wallet. A smart account does not carry over, for three reasons:
 
-- **Finding it.** Every implementation stores keys in its own layout and logs them in its own events, or in none. Another wallet cannot find the accounts of a key.
-- **Signing for it.** Every implementation expects its own signature format.
-- **Keeping the keys.** When an account changes its code, the new code has to find the old code's keys in storage. A mistake there loses the account.
+- Finding it. Every implementation stores keys in its own layout and logs them in its own events, or in none. Another wallet cannot find the accounts of a key.
+- Signing for it. Every implementation expects its own signature format.
+- Keeping the keys. When an account changes its code, the new code has to find the old code's keys in storage. A mistake there loses the account.
 
 Post-quantum keys raise the cost of this. Today the secp256k1 key of an [EIP-7702](./eip-7702.md) account can always point the account at new code. Once that key is switched off ([EIP-7851](./eip-7851.md)), the account depends on the keys that its code reads.
 
@@ -56,9 +56,9 @@ id (32 bytes) | config (12 bytes) | authenticator (20 bytes)
 
 The authenticator fixes how an id is formed. Three examples:
 
-- **secp256k1**: the key's address in a 32-byte word.
-- **leanSPHINCS**: the Keccak-256 hash of the 36-byte public key.
-- **Several keys that must sign together**: one row. Its id is the hash of the keys' authenticators and ids, in order.
+- secp256k1: the key's address in a 32-byte word.
+- leanSPHINCS: the Keccak-256 hash of the 36-byte public key.
+- Several keys that must sign together: one row. Its id is the hash of the keys' authenticators and ids, in order.
 
 ### Authenticator
 
@@ -116,7 +116,7 @@ interface IKeystore {
 
 A `Signer` is a row. The interface keeps the name that the reference code uses.
 
-**`authenticate(account, hash, signature)`** answers which key of `account` signed `hash`.
+`authenticate(account, hash, signature)` answers which key of `account` signed `hash`.
 
 1. If `signature` is shorter than 20 bytes, return zero.
 2. Take the first 20 bytes as the authenticator. Call its `authenticate(hash, rest)` by `STATICCALL`, where `rest` is the signature after those 20 bytes.
@@ -126,11 +126,11 @@ A `Signer` is a row. The interface keeps the name that the reference code uses.
 
 It MUST NOT revert. It MUST read no storage except the row in step 4.
 
-**`signer(account, id)`** returns one row. It returns zeros when the account has no row for that id.
+`signer(account, id)` returns one row. It returns zeros when the account has no row for that id.
 
-**`signers(account)`** returns all rows of the account, in the order in which the account gave them.
+`signers(account)` returns all rows of the account, in the order in which the account gave them.
 
-**`setSigners(list)`** replaces all rows of the caller. The caller is the account. It MUST revert for an empty list, a zero id, a zero authenticator and an id that the list holds twice. It emits `SignerRemoved` for every row that the account had, then `SignerAdded` for every row of the list.
+`setSigners(list)` replaces all rows of the caller. The caller is the account. It MUST revert for an empty list, a zero id, a zero authenticator and an id that the list holds twice. It emits `SignerRemoved` for every row that the account had, then `SignerAdded` for every row of the list.
 
 No other function changes rows. The Keystore MUST have no owner, and its code MUST NOT be replaceable.
 
@@ -155,17 +155,40 @@ Two wallet implementations can share the keys of an account only if both read th
 
 An account that uses the Keystore follows these rules.
 
-1. **Check.** The account computes the hash that its transport defines and calls `authenticate(address(this), hash, signature)` on the Keystore. It accepts when the id is nonzero and the `config` is a value that it defines.
-2. **Hash.** `authenticate` binds no account, chain or transport. The hash MUST commit to the account's address, the chain and the action, and the transport MUST prevent its reuse.
-3. **Full keys are rows.** The account's code MUST NOT accept a full key that is not a row. It MAY accept other signers for limited actions.
-4. **Key changes.** Rows change only when the account calls `setSigners`. The account MUST require a full key for that call. It SHOULD require a signature from every key that joins, over a hash that commits to the account, the chain and the new list.
-5. **Code changes.** A code change does not touch the rows. The new code MUST read the same Keystore instance.
+1. Check. The account computes the hash that its transport defines and calls `authenticate(address(this), hash, signature)` on the Keystore. It accepts when the id is nonzero and the `config` is a value that it defines.
+2. Hash. `authenticate` binds no account, chain or transport. The hash MUST commit to the account's address, the chain and the action, and the transport MUST prevent its reuse.
+3. Full keys are rows. The account's code MUST NOT accept a full key that is not a row. It MAY accept other signers for limited actions.
+4. Key changes. Rows change only when the account calls `setSigners`. The account MUST require a full key for that call. It SHOULD require a signature from every key that joins, over a hash that commits to the account, the chain and the new list.
+5. Code changes. A code change does not touch the rows. The new code MUST read the same Keystore instance.
 
 ### Transports
 
-- **ERC-4337.** `validateUserOp` passes `userOpHash` and `userOp.signature` to `authenticate`. The row is associated storage of the sender, which ERC-7562 allows once the account exists.
-- **EIP-8141.** The protocol verifies signatures in proof frames. The account's verify frame names the key by its id, reads the row with `signer(account, id)` and checks that the transaction carries the proofs that this key needs. How a row maps to a proof is not part of this version.
-- **Other transports.** A new transport needs a hash that follows rule 2. The rows and the signature format stay the same.
+- ERC-4337. `validateUserOp` passes `userOpHash` and `userOp.signature` to `authenticate`. The row is associated storage of the sender, which ERC-7562 allows once the account exists.
+- EIP-8141. The protocol verifies signatures in proof frames. The account's verify frame names the key by its id, reads the row with `signer(account, id)` and checks that the transaction carries the proofs that this key needs. How a row maps to a proof is not part of this version.
+- Other transports. A new transport needs a hash that follows rule 2. The rows and the signature format stay the same.
+
+### Reference wallet message signatures and installation
+
+The reference wallets implement ERC-1271 over `messageHash(hash)`. This is the EIP-712 digest of
+`AccountMessage(bytes32 hash)` with domain name `LeanAccount`, version `1`, chain ID and account address.
+Inline signatures are `authenticator (20 bytes) || data`. The Keystore must return a current id with zero
+config. Claim-mode signatures are `bytes20(0) || id (32 bytes) || data`. The account reads that row and
+requires every claim over the same digest. Claim mode returns failure outside a frame transaction. An
+invalid signature returns `0xffffffff`. A valid signature returns `0x1626ba7e`. A retained key keeps its
+signature across rotation of other keys and migration to an implementation using the same Keystore.
+Removing a key invalidates it.
+
+The reference `frameClaims(id, data)` accepts the 32-byte id and the information the id commits to but the
+row does not store. ECDSA takes empty data. leanSPHINCS takes its 36-byte public key and checks its hash
+against the id. `AllOf` takes `abi.encode(bytes members, bytes[] memberData)`, with each member's claim
+data in the corresponding entry. It concatenates claims and returns an empty list when a member has no
+claims or when claims are duplicated. The rule applies to Frames validation, rotation, claim-based
+installation and ERC-1271 claim mode.
+
+For a signed installation, every initial row signs the migration digest. The proof list contains one
+big-endian two-byte length followed by a full `authenticator || data` proof per row, in order. For a
+claim-based installation, `claimData` contains one entry per row and every row must supply all its claims
+over the migration digest. The relay's own transaction claim does not authorize installation.
 
 ### How a wallet imports an account
 
@@ -178,16 +201,16 @@ Moving the account to the wallet's own code is outside this ERC.
 
 ## Rationale
 
-- **Keys live outside the account.** Key handling is written once and audited once. A code change cannot lose or alter the keys, because the code does not hold them.
-- **A row belongs to one account.** Each slot is derived from the account's address, and only the account writes its rows. One write can void the pending transactions of one account. Voiding 10,000 takes 10,000 paid writes. A plain account has the same property today.
-- **Validation reads one slot.** The signature names the authenticator, the authenticator returns the id, and the id locates the row. A pending transaction then depends on one slot of the Keystore.
-- **The authenticator returns the id.** A function of the form `verify(key, hash, signature)` needs the key first, so the public key would have to be stored or the list searched. Here the signature carries the public key, and the stored row stays one slot for every key type.
-- **The row names the authenticator.** Anyone can deploy a contract that returns any id. The row decides which contract may speak for it.
-- **Authenticators hold no state.** No write anywhere can change the answer for a given hash and signature.
-- **`config` is left open.** Twelve bytes fit beside the address in one slot. Expiry, roles or limits can go there later with no new row format. Zero is fixed as a full key, so that a wallet that finds a row knows what the row allows.
-- **`setSigners` replaces the whole list.** One function writes rows, and a list is never half changed. Accounts hold few keys.
-- **The list is kept in order.** New account code can read every row on chain before it takes over. Validation never reads the list.
-- **The Keystore checks no signature on a write.** The account decides who may change its keys. The Keystore then needs no nonce handling, no signing domain and no rule for relayers.
+- Keys live outside the account. Key handling is written once and audited once. A code change cannot lose or alter the keys, because the code does not hold them.
+- A row belongs to one account. Each slot is derived from the account's address, and only the account writes its rows. One write can void the pending transactions of one account. Voiding 10,000 takes 10,000 paid writes. A plain account has the same property today.
+- Validation reads one slot. The signature names the authenticator, the authenticator returns the id, and the id locates the row. A pending transaction then depends on one slot of the Keystore.
+- The authenticator returns the id. A function of the form `verify(key, hash, signature)` needs the key first, so the public key would have to be stored or the list searched. Here the signature carries the public key, and the stored row stays one slot for every key type.
+- The row names the authenticator. Anyone can deploy a contract that returns any id. The row decides which contract may speak for it.
+- Authenticators hold no state. No write anywhere can change the answer for a given hash and signature.
+- `config` is left open. Twelve bytes fit beside the address in one slot. Expiry, roles or limits can go there later with no new row format. Zero is fixed as a full key, so that a wallet that finds a row knows what the row allows.
+- `setSigners` replaces the whole list. One function writes rows, and a list is never half changed. Accounts hold few keys.
+- The list is kept in order. New account code can read every row on chain before it takes over. Validation never reads the list.
+- The Keystore checks no signature on a write. The account decides who may change its keys. The Keystore then needs no nonce handling, no signing domain and no rule for relayers.
 
 ## Backwards Compatibility
 
@@ -209,15 +232,15 @@ A verifier with the `verify(key, hash, signature)` function of [ERC-7913](./eip-
 
 ## Open points
 
-- **Frame transactions in the public mempool.** The EIP-8141 draft lets validation read the sender's own storage only. It needs one addition: validation may read the sender's own rows in the Keystore. Nodes that validate with partial state need those rows as well.
-- **Proofs for a row on EIP-8141.** The account has to learn which protocol proofs a row stands for. The reference authenticators answer that through a second function, which this version leaves out.
-- **First operation of an EIP-7702 account on ERC-4337.** An operation that carries an `initCode` may use associated storage only with a staked factory, and this setup has no factory. The setup has to happen outside the operation, or the rule needs a case for it.
-- **Limit on rows.** A cap per account would bound the state a row writer can add at the price of one slot.
-- **Canonical address.** The deployer, the salt and the resulting address are not fixed yet.
-- **Signed key changes.** A function that takes a signed list from anyone would let a relayer change keys. It is left out to keep the Keystore small.
-- **Names.** The interface says `Signer` where the text says row and key.
-- **Message signing.** ERC-1271 is left out of this version.
-- **Key derivation.** Two wallets have to derive the same post-quantum key from the same seed phrase.
+- Frame transactions in the public mempool. The EIP-8141 draft lets validation read the sender's own storage only. It needs one addition: validation may read the sender's own rows in the Keystore. Nodes that validate with partial state need those rows as well.
+- Proofs for a row on EIP-8141. The account has to learn which protocol proofs a row stands for. The reference authenticators answer that through a second function, which this version leaves out.
+- First operation of an EIP-7702 account on ERC-4337. An operation that carries an `initCode` may use associated storage only with a staked factory, and this setup has no factory. The setup has to happen outside the operation, or the rule needs a case for it.
+- Limit on rows. A cap per account would bound the state a row writer can add at the price of one slot.
+- Canonical address. The deployer, the salt and the resulting address are not fixed yet.
+- Signed key changes. A function that takes a signed list from anyone would let a relayer change keys. It is left out to keep the Keystore small.
+- Names. The interface says `Signer` where the text says row and key.
+- Message signing. The reference wallet supports the ERC-1271 modes described below. This ERC does not require every wallet to implement them.
+- Key derivation. Two wallets have to derive the same post-quantum key from the same seed phrase.
 
 ## Reference Implementation
 

@@ -4,10 +4,10 @@ A short map of how the account works. The [README](README.md) has the details.
 
 There are four parts:
 
-1. **The account address.** It holds the funds and runs the wallet code.
-2. **The wallet code.** It decides when a transaction is approved. It can be replaced.
-3. **The Keystore.** One contract for all accounts. It holds the keys of each account, one row for each key.
-4. **Authenticators.** These are separate contracts. Each one checks signatures for one kind of key and says
+1. The account address. It holds the funds and runs the wallet code.
+2. The wallet code. It decides when a transaction is approved. It can be replaced.
+3. The Keystore. One contract for all accounts. It holds the keys of each account, one row for each key.
+4. Authenticators. These are separate contracts. Each one checks signatures for one kind of key and says
    which key signed.
 
 ## The account in one picture
@@ -73,8 +73,8 @@ What goes in `id` depends on the authenticator:
 | `LeanSphincsVerifier` | The hash of the public key |
 | `AllOf` | The hash of its member keys |
 
-The Keystore does not hold a leanSPHINCS public key or the members of an `AllOf` key. The signature carries
-them, and the authenticator hashes them to get the `id`.
+The Keystore does not hold a leanSPHINCS public key or the members of an `AllOf` key. The signature or
+Frames claim data carries them, and the authenticator hashes them to get the `id`.
 
 The Keystore emits an event for each key that joins or leaves a list, with the account and the `id` as
 topics. One log filter on an `id` finds every account that the key controls.
@@ -115,6 +115,24 @@ The steps depend on the transaction type:
 | --- | --- |
 | ERC-4337 | As in the picture. The call is `authenticate`. |
 | Frames (EIP-8141) | The transaction names the key by its `id`. The account reads that row from the Keystore and asks the authenticator "Which proofs does this key need?" The call is `frameClaims`. The protocol checks the proofs, and the account checks that the transaction has them. |
+
+`frameClaims(id, data)` takes a 32-byte id and data for key material that the row does not store.
+ECDSA needs empty data. leanSPHINCS takes the 36-byte public key and checks its hash against the id.
+`AllOf` takes `abi.encode(bytes members, bytes[] memberData)` and passes each entry to its member. It
+concatenates their claims and returns an empty list for a missing or duplicate claim. The same data format
+applies to verification, rotation, claim-based installation and ERC-1271 claim mode.
+
+Both wallets implement ERC-1271. Inline signatures are `authenticator (20 bytes) || data`, checked by the
+Keystore over `messageHash(hash)`. The EIP-712 domain is `LeanAccount`, version `1`, chain ID and account,
+and the type is `AccountMessage(bytes32 hash)`. Claim signatures are `bytes20(0) || id || data` and require
+all claims of the current zero-config row over the same digest. Claim mode returns failure outside Frames.
+Retaining a key preserves its signature through other key rotations and migration to code using the same
+Keystore. Removing the key invalidates it.
+
+For installation by signature, every initial row signs the migration digest. The packed input contains one
+two-byte big-endian length and one full `authenticator || data` proof per row in order. For claim-based
+installation, `claimData` contains one Frames data entry per initial row. Every row must prove all its claims
+on the migration digest.
 
 On Frames, the draft public mempool rules let validation read only the account's own storage. Reading the
 Keystore needs an addition to that rule.
