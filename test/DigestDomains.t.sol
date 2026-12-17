@@ -14,12 +14,14 @@ contract DigestDomainsTest is FrameSetup {
         rows[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
         LeanAccount boot = LeanAccount(payable(factory.create(rows, 0)));
         uint256 deadline = block.timestamp + 1 days;
-        bytes32[6] memory digests;
+        bytes32[7] memory digests;
         bytes32 appHash = keccak256("application");
         digests[0] = boot.messageHash(appHash);
         digests[1] = keccak256("user operation");
         digests[4] = boot.migrationHash(address(boot), address(frameCode), "", deadline);
         digests[5] = keccak256("frame transaction");
+        digests[6] = frameCode.sponsoredSetupHash(alice, rows);
+        vm.signAndAttachDelegation(address(frameCode), aliceKey);
         uint256 bootState = vm.snapshotState();
         vm.prank(address(boot));
         boot.migrate(address(frameCode), "");
@@ -46,6 +48,11 @@ contract DigestDomainsTest is FrameSetup {
             snapshot = vm.snapshotState();
             (bool ok,) = address(account).call(abi.encodeCall(account.proveSigners4337, (rows, proofs)));
             assertEq(ok, i == 3);
+            assertTrue(vm.revertToState(snapshot));
+            snapshot = vm.snapshotState();
+            vm.prank(address(entryPoint.senderCreator()));
+            (ok,) = alice.call(abi.encodeCall(account.initializeSponsored4337, (rows, raw)));
+            assertEq(ok, i == 6);
             assertTrue(vm.revertToState(snapshot));
         }
         vm.etch(frameHelper, address(new ModeledFrameHelper(model)).code);

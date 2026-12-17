@@ -99,7 +99,8 @@ contract GenericBootloaderTest is Setup {
         initial[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
         assertEq(factory.getAddress(initial, 0), predicted);
         initial[0].config = bytes12(uint96(1));
-        assertNotEq(factory.getAddress(initial, 0), predicted);
+        vm.expectPartialRevert(Core.InvalidKey.selector);
+        factory.getAddress(initial, 0);
     }
 
     function test_addressCommitsToBootstrapCodeAndOrderedVerifierKeyPairs() public {

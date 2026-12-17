@@ -18,7 +18,8 @@ contract SizedClaimVerifier is IAuthenticator, IFrameVerifier {
         return bytes32(uint256(1));
     }
 
-    function frameClaims(bytes calldata, bytes calldata) external view returns (Claim[] memory claims) {
+    function frameClaims(bytes calldata, bytes calldata data) external view returns (Claim[] memory claims) {
+        if (data.length == 0) return claims;
         claims = new Claim[](1);
         claims[0] = Claim(address(0x81a1), new bytes(size));
     }
@@ -36,6 +37,8 @@ contract ClaimLengthTest is FrameSetup {
             _verifyReverts(
                 address(account),
                 APPROVE_EXECUTION_AND_PAYMENT,
+                rows[0].id,
+                hex"01",
                 abi.encodeWithSelector(Core.InvalidKey.selector, address(verifier), rows[0].id)
             );
         }
