@@ -8,9 +8,9 @@ import {IPortableAccountCore as Core} from "../interfaces/IPortableAccountCore.s
 ///      The leanSPHINCS adapter's runtime also commits to its EVM and native verifier addresses.
 library DefaultVerifiers {
     IAuthenticator internal constant ECDSA = IAuthenticator(0xe54503d0e325b048C566aCb98b44E2Eb9f6967AB);
-    IAuthenticator internal constant LEAN_SPHINCS = IAuthenticator(0xeF51D73af8E700249799331685890D3a5F2E2034);
+    IAuthenticator internal constant LEAN_SPHINCS = IAuthenticator(0x70Ecbf7265b32fA68a220A89E612abe8Ddd4dD3e);
     address internal constant LEAN_SPHINCS_EVM = 0x7d958f195d9198f6C7baEd30e4b440Afa33aC80e;
-    IAuthenticator internal constant ALL_OF = IAuthenticator(0x1887F011fc638bDA99698990E155b31e6f1D5F1D);
+    IAuthenticator internal constant ALL_OF = IAuthenticator(0xEF8D37F49840A8c23dB0Cb16B54e23e64F8B388e);
 
     error UnexpectedVerifierCode(address verifier);
 
@@ -57,7 +57,7 @@ library DefaultVerifiers {
     }
 
     function checkAllOf() internal view {
-        _check(address(ALL_OF), 0xdfaee7242f952f83d394c4dd59eece687c5f8d7c63a043140876a0ea4a129b6a);
+        _check(address(ALL_OF), 0xc27ab89e605ab0b13eedc780f5f6b607b1f5e7de807fff9f5898b4f10f3816e2);
     }
 
     function checkEcdsa() internal view {
@@ -65,7 +65,7 @@ library DefaultVerifiers {
     }
 
     function checkLeanSphincs() internal view {
-        _check(address(LEAN_SPHINCS), 0x37cd56db575d131fffbcd235171ff180034fcd4550969de46ced4e328117ab8b);
+        _check(address(LEAN_SPHINCS), 0x610360e4392722bb77d9a8f78c23f4d2de20de4c76d2208554d99a40c75882bc);
         _check(LEAN_SPHINCS_EVM, 0x061b0b4ddc34ba1a629a8afbffa16f20217cd825bc654a5a2b5db5699b7b4a4a);
     }
 

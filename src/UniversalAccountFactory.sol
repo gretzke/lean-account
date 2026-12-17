@@ -87,7 +87,7 @@ contract UniversalAccountFactory is IUniversalAccountFactory {
         for (uint256 i; i < initial.length; ++i) {
             Core.Signer calldata signer = initial[i];
             require(signer.authenticator.code.length != 0, Core.NotAVerifier(signer.authenticator));
-            require(signer.id != 0, Core.InvalidKey(signer.authenticator, signer.id));
+            require(signer.id != 0 && signer.config == 0, Core.InvalidKey(signer.authenticator, signer.id));
             for (uint256 j; j < i; ++j) {
                 require(signer.id != initial[j].id, Core.DuplicateSigner(signer.authenticator, signer.id));
             }

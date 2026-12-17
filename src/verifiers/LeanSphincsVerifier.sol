@@ -6,8 +6,8 @@ import {IAuthenticator} from "../interfaces/IAuthenticator.sol";
 import {IFrameVerifier} from "../interfaces/IFrameVerifier.sol";
 
 /// @title LeanSphincsVerifier
-/// @notice leanSphincs. The id of a key is the Keccak-256 hash of the public key, which is also the key of its
-///         Frames claim. The public key is 36 bytes: the public seed `P` then the root, 18 bytes each. The
+/// @notice leanSphincs. The id is the Keccak-256 hash of the public key. The Frames claim uses the full
+///         public key. The public key is 36 bytes: the public seed `P` then the root, 18 bytes each. The
 ///         `data` it authenticates is the public key, then the 5,646 bytes that sign the 36-byte message
 ///
 ///             hash || 0x00000000

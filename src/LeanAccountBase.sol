@@ -192,8 +192,11 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
     ///      its own.
     function _checkKey(Signer memory signer) internal view virtual {
         require(signer.authenticator.code.length != 0, NotAVerifier(signer.authenticator));
-        (bool answered,) = _frameClaims(signer, "");
+        (bool answered, IFrameVerifier.Claim[] memory claims) = _frameClaims(signer, "");
         require(answered && signer.id != 0 && signer.config == 0, InvalidKey(signer.authenticator, signer.id));
+        for (uint256 i; i < claims.length; ++i) {
+            _checkClaim(signer, claims[i]);
+        }
     }
 
     function _isSigner(Signer[] memory current, Signer memory signer) internal pure returns (bool) {
@@ -230,11 +233,23 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         require(signer.config == 0 && claims.length != 0, InvalidKey(signer.authenticator, signer.id));
         for (uint256 i; i < claims.length; ++i) {
             IFrameVerifier.Claim memory claim = claims[i];
-            require(claim.key.length >= 32 && claim.key.length <= 64, InvalidKey(signer.authenticator, signer.id));
+            _checkClaim(signer, claim);
             require(
                 _hasClaim(claim.verifier, claim.key, sigHash), MissingClaim(i, claim.verifier, keccak256(claim.key))
             );
         }
+    }
+
+    function _checkClaim(Signer memory signer, IFrameVerifier.Claim memory claim) private pure {
+        require(
+            claim.verifier != address(0) && claim.key.length >= 32 && claim.key.length <= 64,
+            InvalidKey(signer.authenticator, signer.id)
+        );
+        uint256 nonzero;
+        for (uint256 i; i < claim.key.length; ++i) {
+            nonzero |= uint8(claim.key[i]);
+        }
+        require(nonzero != 0, InvalidKey(signer.authenticator, signer.id));
     }
 
     function _txParam(uint256 param) private view returns (uint256) {

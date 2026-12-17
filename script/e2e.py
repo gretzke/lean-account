@@ -44,8 +44,8 @@ DEPLOYMENT_NONCE = os.environ.get("DEPLOYMENT_NONCE", "0")
 BUNDLER = os.environ.get("BUNDLER_URL")
 # Deploy.s.sol checks these addresses and their code against DefaultVerifiers.sol.
 ECDSA = "0xe54503d0e325b048C566aCb98b44E2Eb9f6967AB"
-LEAN_SPHINCS = "0xeF51D73af8E700249799331685890D3a5F2E2034"
-ALL_OF = "0x1887F011fc638bDA99698990E155b31e6f1D5F1D"
+LEAN_SPHINCS = "0x70Ecbf7265b32fA68a220A89E612abe8Ddd4dD3e"
+ALL_OF = "0xEF8D37F49840A8c23dB0Cb16B54e23e64F8B388e"
 # A signer: id, config, authenticator.
 SIGNERS = "(bytes32,bytes12,address)[]"
 NO_CONFIG = "0x" + "00" * 12

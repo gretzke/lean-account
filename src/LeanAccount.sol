@@ -48,6 +48,11 @@ contract LeanAccount is LeanAccountBase {
     function _requireInitial(Signer[] memory initial, uint256 deploymentNonce) private view {
         _requireActivationOpen();
         require(FACTORY.getAddress(initial, deploymentNonce) == address(this), WrongInitialSigners());
+        Signer[] memory current = _signers();
+        require(
+            current.length == 0 || keccak256(abi.encode(current)) == keccak256(abi.encode(initial)),
+            AlreadyInitialized()
+        );
     }
 
     function _requireActivationOpen() private view {
@@ -100,7 +105,7 @@ contract LeanAccount is LeanAccountBase {
     {
         require(block.timestamp <= deadline, InvalidAuthorization());
         _requireActivationOpen();
-        // At update nonce zero, initializeProxy already checked the stored list and index against this address.
+        // Installation is authorized by every row currently stored at update nonce zero.
         require(_signers().length != 0, NoSigners());
         return migrationHash(address(this), target, initData, deadline);
     }

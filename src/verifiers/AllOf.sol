@@ -49,7 +49,7 @@ contract AllOf is IAuthenticator, IFrameVerifier {
         (bytes memory members, bytes[] memory memberData) = abi.decode(data, (bytes, bytes[]));
         if (members.length == 0 || members.length % MEMBER != 0 || keccak256(members) != bytes32(key)) return claims;
         uint256 count = members.length / MEMBER;
-        if (memberData.length != count) return claims;
+        if (count > type(uint8).max || memberData.length != count) return claims;
         Claim[][] memory parts = new Claim[][](count);
         uint256 total;
         for (uint256 i; i < count; ++i) {
@@ -59,6 +59,16 @@ contract AllOf is IAuthenticator, IFrameVerifier {
                 let start := add(add(members, 32), mul(i, 52))
                 authenticator := shr(96, mload(start))
                 id := mload(add(start, 20))
+            }
+            for (uint256 j; j < i; ++j) {
+                address previousAuthenticator;
+                bytes32 previousId;
+                assembly ("memory-safe") {
+                    let start := add(add(members, 32), mul(j, 52))
+                    previousAuthenticator := shr(96, mload(start))
+                    previousId := mload(add(start, 20))
+                }
+                if (previousAuthenticator == authenticator && previousId == id) return new Claim[](0);
             }
             if (authenticator.code.length == 0) return new Claim[](0);
             try IFrameVerifier(authenticator).frameClaims(abi.encodePacked(id), memberData[i]) returns (
