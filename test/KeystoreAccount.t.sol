@@ -35,6 +35,12 @@ contract RevertingCheck {
     }
 }
 
+contract LooseCheck {
+    function checkKeystore(address) external pure returns (bytes32) {
+        return KEYSTORE_STORAGE;
+    }
+}
+
 contract UpgradeSetup is KeystoreAccount {
     function setKeystore(address value) external {
         bytes32 slot = KEYSTORE_STORAGE;
@@ -219,6 +225,22 @@ contract KeystoreAccountTest is Setup {
         vm.prank(address(store));
         vm.expectRevert(abi.encodeWithSelector(KeystoreAccount.InvalidImplementation.selector, delegated));
         account.upgradeToAndCall(delegated, "");
+        uint256 looseKey = 0x5678;
+        address loose = vm.addr(looseKey);
+        vm.attachDelegation(vm.signDelegation(address(new LooseCheck()), looseKey));
+        vm.prank(address(store));
+        vm.expectRevert(abi.encodeWithSelector(KeystoreAccount.InvalidImplementation.selector, loose));
+        account.upgradeToAndCall(loose, "");
+    }
+
+    function test_delegatedEoaCannotInitialize() public {
+        vm.setEvmVersion("prague");
+        uint256 key = 0x1234;
+        address delegated = vm.addr(key);
+        vm.attachDelegation(vm.signDelegation(address(accounts.implementation()), key));
+        vm.prank(address(0xBEEF));
+        vm.expectRevert(KeystoreAccount.NotProxy.selector);
+        KeystoreAccount(payable(delegated)).initialize(address(0xBEEF));
     }
 
     function test_upgradeSetupKeepsKeystore() public {

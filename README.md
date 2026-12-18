@@ -573,11 +573,6 @@ after staging the proof, and make a PQ-only payment. The script submits directly
 and can try `BUNDLER_URL` first. It sends real transactions and stores test keys in `script/.e2e.json` or
 `E2E_STATE`. Use a disposable environment.
 
-## License
-
-[MIT](LICENSE). The upstream leanSPHINCS submodule and its generated proof-verifier code are available under
-the upstream MIT or Apache-2.0 licenses.
-
 ## Keystore accounts
 
 A `KeystoreAccount` holds assets and delegates authority to a `LeanAccount` or
@@ -605,3 +600,8 @@ Accounts linked to one keystore share its one pending frame transaction.
 The stale first key set (M7) applies to the keystore address. Transaction fees
 and ERC-4337 prefund come from the keystore, its EntryPoint deposit, or a
 paymaster. ETH held only by a KeystoreAccount cannot pay the outer transaction.
+
+## License
+
+[MIT](LICENSE). The upstream leanSPHINCS submodule and its generated proof-verifier code are available under
+the upstream MIT or Apache-2.0 licenses.
