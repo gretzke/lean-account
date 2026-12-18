@@ -19,9 +19,26 @@ contract CompatibleAccount is KeystoreAccount {
     }
 }
 
-contract RevertingAccount {
-    fallback() external payable {
+contract MissingCheck {
+    function unrelated() external {}
+}
+
+contract WrongLayout {
+    function checkKeystore(address) external pure returns (bytes32) {
+        return bytes32(uint256(1));
+    }
+}
+
+contract RevertingCheck {
+    function checkKeystore(address) external pure returns (bytes32) {
         revert();
+    }
+}
+
+contract UpgradeSetup is KeystoreAccount {
+    function setKeystore(address value) external {
+        bytes32 slot = KEYSTORE_STORAGE;
+        assembly ("memory-safe") { sstore(slot, value) }
     }
 }
 
@@ -96,7 +113,7 @@ contract KeystoreAccountTest is Setup {
         CompatibleAccount target = new CompatibleAccount();
         vm.expectRevert(KeystoreAccount.NotKeystore.selector);
         impl.upgradeToAndCall(address(target), "");
-        vm.expectRevert(KeystoreAccount.AlreadyInitialized.selector);
+        vm.expectRevert(KeystoreAccount.NotProxy.selector);
         account.initialize(address(store));
         vm.expectRevert(KeystoreAccount.InvalidKeystore.selector);
         new ERC1967Proxy(address(impl), abi.encodeCall(KeystoreAccount.initialize, (address(0))));
@@ -122,9 +139,7 @@ contract KeystoreAccountTest is Setup {
         assertEq(created, predicted);
         assertEq(count, 1);
 
-        RevertingAccount reverting = new RevertingAccount();
-        vm.prank(address(store));
-        KeystoreAccount(payable(created)).upgradeToAndCall(address(reverting), "");
+        vm.expectCall(created, bytes(""), 0);
         vm.recordLogs();
         assertEq(accounts.create(address(store), index), created);
         logs = vm.getRecordedLogs();
@@ -179,6 +194,41 @@ contract KeystoreAccountTest is Setup {
             ),
             address(second)
         );
+        assertEq(account.keystore(), address(store));
+    }
+
+    function test_upgradeDestinationChecks() public {
+        KeystoreAccount implementation = accounts.implementation();
+        assertEq(implementation.checkKeystore(address(store)), KEYSTORE_STORAGE);
+        vm.expectRevert(KeystoreAccount.InvalidKeystore.selector);
+        implementation.checkKeystore(address(0));
+        vm.expectRevert(KeystoreAccount.NotImplementation.selector);
+        account.checkKeystore(address(store));
+
+        address[4] memory targets =
+            [address(0x1234), address(new MissingCheck()), address(new WrongLayout()), address(new RevertingCheck())];
+        for (uint256 i; i < targets.length; ++i) {
+            vm.prank(address(store));
+            vm.expectRevert(abi.encodeWithSelector(KeystoreAccount.InvalidImplementation.selector, targets[i]));
+            account.upgradeToAndCall(targets[i], "");
+        }
+        vm.setEvmVersion("prague");
+        uint256 key = 0x1234;
+        address delegated = vm.addr(key);
+        vm.attachDelegation(vm.signDelegation(address(implementation), key));
+        vm.prank(address(store));
+        vm.expectRevert(abi.encodeWithSelector(KeystoreAccount.InvalidImplementation.selector, delegated));
+        account.upgradeToAndCall(delegated, "");
+    }
+
+    function test_upgradeSetupKeepsKeystore() public {
+        UpgradeSetup target = new UpgradeSetup();
+        vm.prank(address(store));
+        vm.expectRevert(KeystoreAccount.KeystoreChanged.selector);
+        account.upgradeToAndCall(address(target), abi.encodeCall(UpgradeSetup.setKeystore, (recipient)));
+        assertEq(account.keystore(), address(store));
+        vm.prank(address(store));
+        account.upgradeToAndCall(address(target), abi.encodeCall(UpgradeSetup.setKeystore, (address(store))));
         assertEq(account.keystore(), address(store));
     }
 

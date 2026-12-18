@@ -594,8 +594,8 @@ chains require the same factory address, implementation and keystore address.
 The account's ERC-1271 signature digest is
 `keystore.messageHash(account.messageHash(hash))`. Both inline proofs and
 native claims use this digest. Current keystore keys govern every linked account.
-Compatible upgrades preserve the keystore namespace and its exclusive authority
-for execution and upgrades. An authorized upgrade gives the new implementation
+Upgrades require a destination that reports the same keystore layout, as migration
+does on `LeanAccount`. An authorized upgrade gives the new implementation
 full control of the account. Validation reads only the keystore's storage when
 every verifier obeys the storage rules, as the bundled ECDSA and leanSPHINCS
 verifiers do.
