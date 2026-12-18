@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {Vm} from "forge-std/Vm.sol";
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {IERC7821} from "@openzeppelin/contracts/interfaces/draft-IERC7821.sol";
 import {Execution} from "@openzeppelin/contracts/interfaces/draft-IERC7579.sol";
@@ -15,6 +16,12 @@ import {Setup} from "./utils/Setup.sol";
 contract CompatibleAccount is KeystoreAccount {
     function version() external pure returns (uint256) {
         return 2;
+    }
+}
+
+contract RevertingAccount {
+    fallback() external payable {
+        revert();
     }
 }
 
@@ -86,12 +93,44 @@ contract KeystoreAccountTest is Setup {
         KeystoreAccount impl = accounts.implementation();
         vm.expectRevert(KeystoreAccount.NotProxy.selector);
         impl.initialize(address(store));
-        vm.expectRevert();
-        impl.upgradeToAndCall(address(1), "");
+        CompatibleAccount target = new CompatibleAccount();
+        vm.expectRevert(KeystoreAccount.NotKeystore.selector);
+        impl.upgradeToAndCall(address(target), "");
         vm.expectRevert(KeystoreAccount.AlreadyInitialized.selector);
         account.initialize(address(store));
         vm.expectRevert(KeystoreAccount.InvalidKeystore.selector);
         new ERC1967Proxy(address(impl), abi.encodeCall(KeystoreAccount.initialize, (address(0))));
+    }
+
+    function test_factoryCreationEventAndExistingAccount() public {
+        uint256 index = 1;
+        address predicted = accounts.getAddress(address(store), index);
+        bytes32 eventSignature = keccak256("AccountCreated(address,address,uint256)");
+        vm.recordLogs();
+        address created = accounts.create(address(store), index);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 count;
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter == address(accounts) && logs[i].topics[0] == eventSignature) {
+                ++count;
+                assertEq(logs[i].topics.length, 3);
+                assertEq(logs[i].topics[1], bytes32(uint256(uint160(predicted))));
+                assertEq(logs[i].topics[2], bytes32(uint256(uint160(address(store)))));
+                assertEq(abi.decode(logs[i].data, (uint256)), index);
+            }
+        }
+        assertEq(created, predicted);
+        assertEq(count, 1);
+
+        RevertingAccount reverting = new RevertingAccount();
+        vm.prank(address(store));
+        KeystoreAccount(payable(created)).upgradeToAndCall(address(reverting), "");
+        vm.recordLogs();
+        assertEq(accounts.create(address(store), index), created);
+        logs = vm.getRecordedLogs();
+        for (uint256 i; i < logs.length; ++i) {
+            assertFalse(logs[i].emitter == address(accounts) && logs[i].topics[0] == eventSignature);
+        }
     }
 
     function test_executionAndUpgradeAuthorization() public {
@@ -116,6 +155,30 @@ contract KeystoreAccountTest is Setup {
         vm.prank(address(store));
         account.upgradeToAndCall(address(next), "");
         assertEq(CompatibleAccount(payable(address(account))).version(), 2);
+        assertEq(account.keystore(), address(store));
+        CompatibleAccount second = new CompatibleAccount();
+        for (uint256 i; i < forbidden.length; ++i) {
+            vm.prank(forbidden[i]);
+            vm.expectRevert();
+            account.execute(BATCH_MODE, abi.encode(calls));
+            vm.prank(forbidden[i]);
+            vm.expectRevert(KeystoreAccount.NotKeystore.selector);
+            account.upgradeToAndCall(address(second), "");
+        }
+        vm.prank(address(store));
+        account.execute(BATCH_MODE, abi.encode(calls));
+        assertEq(recipient.balance, 2 ether);
+        assertEq(counter.count(), 2);
+        vm.prank(address(store));
+        account.upgradeToAndCall(address(second), "");
+        assertEq(
+            address(
+                uint160(
+                    uint256(vm.load(address(account), bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1)))
+                )
+            ),
+            address(second)
+        );
         assertEq(account.keystore(), address(store));
     }
 
