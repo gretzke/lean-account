@@ -10,6 +10,7 @@ import {IERC7821} from "@openzeppelin/contracts/interfaces/draft-IERC7821.sol";
 
 import {Deploy, ENTRY_POINT_V09} from "../../script/Deploy.s.sol";
 import {IVerifier} from "../../src/interfaces/IVerifier.sol";
+import {Keystore} from "../../src/Keystore.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
@@ -47,6 +48,7 @@ abstract contract Setup is Test {
     /// `SECP256K1_VERIFIER` of EIP-8141 (a provisional assignment there).
     address constant SECP256K1_VERIFIER = address(0x81a1);
 
+    Keystore internal keystore;
     EntryPoint entryPoint;
     ILeanSphincs leanSphincs;
     /// yul/LeanSphincsProof.yul: leanSphincs as the verifier of a PROOF frame.
@@ -70,7 +72,8 @@ abstract contract Setup is Test {
     function setUp() public virtual {
         new Deploy().deployVerifiers();
         frameHelper = _deploy(FrameCode.FRAME_HELPER);
-        factory = new UniversalAccountFactory(frameHelper);
+        keystore = new Keystore();
+        factory = new UniversalAccountFactory(frameHelper, keystore);
         initialImplementation = factory.initialImplementation();
         vm.setNonce(ENTRY_POINT_V09, 1);
         deployCodeTo("EntryPoint.sol:EntryPoint", ENTRY_POINT_V09);
@@ -80,7 +83,7 @@ abstract contract Setup is Test {
         ecdsaVerifier = DefaultVerifiers.ECDSA;
         leanSphincsVerifier = DefaultVerifiers.LEAN_SPHINCS;
         leanSphincs = LeanSphincsVerifier(address(leanSphincsVerifier)).leanSphincs();
-        implementation = new LeanAccountWith4337(entryPoint, frameHelper);
+        implementation = new LeanAccountWith4337(entryPoint, frameHelper, keystore);
         counter = new Counter();
         (alice, aliceKey) = makeAddrAndKey("alice");
     }

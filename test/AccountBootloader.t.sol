@@ -110,7 +110,7 @@ contract AccountBootloaderTest is Setup {
     function test_paymasterCanSponsorRelayToFramesOnlyDestination() public {
         TestPaymasterAcceptAll sponsor = new TestPaymasterAcceptAll(entryPoint);
         sponsor.deposit{value: 1 ether}();
-        LeanAccount frames = new LeanAccount(new Core.Signer[](0), frameHelper);
+        LeanAccount frames = new LeanAccount(new Core.Signer[](0), frameHelper, keystore);
         (PackedUserOperation memory op, address predicted) = _relay(
             _key("sponsor"), 7, address(frames), abi.encodePacked(address(sponsor), uint128(100_000), uint128(0))
         );

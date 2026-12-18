@@ -6,7 +6,7 @@ import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {IFrameVerifier} from "./interfaces/IFrameVerifier.sol";
 import {IPortableImplementation} from "./interfaces/IPortableImplementation.sol";
-import {SIGNER_STORAGE} from "./interfaces/IPortableAccountCore.sol";
+import {IKeystore} from "./interfaces/IKeystore.sol";
 import {IVerifier} from "./interfaces/IVerifier.sol";
 import {PortableAccountCore} from "./PortableAccountCore.sol";
 import {FrameCode} from "./libraries/FrameCode.sol";
@@ -38,7 +38,7 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
     error NothingToApprove();
     error UpdateFailed();
 
-    constructor(address frameHelper_) {
+    constructor(address frameHelper_, IKeystore keystore_) PortableAccountCore(keystore_) {
         require(frameHelper_.codehash == keccak256(FrameCode.FRAME_HELPER_RUNTIME), FrameInstructionFailed());
         frameHelper = frameHelper_;
     }
@@ -106,10 +106,10 @@ abstract contract LeanAccountBase is PortableAccountCore, IPortableImplementatio
         );
     }
 
-    function checkSigners(Signer[] calldata current) external view returns (bytes32) {
+    function checkSigners(Signer[] calldata current) external view returns (address) {
         require(address(this) == IMPLEMENTATION, NotPortableAccount());
         _checkSigners(current);
-        return SIGNER_STORAGE;
+        return address(KEYSTORE);
     }
 
     function _authorizeMigration() internal virtual override onlySelf {

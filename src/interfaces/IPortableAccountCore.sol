@@ -3,28 +3,19 @@ pragma solidity ^0.8.28;
 
 import {IVerifier} from "./IVerifier.sol";
 
-// ERC-7201 namespace shared by the bootloader, deployed proxies and delegated EOAs.
-// keccak256(abi.encode(uint256(keccak256("leanaccount.storage.LeanAccount")) - 1)) & ~bytes32(uint256(0xff))
-bytes32 constant SIGNER_STORAGE = 0x5c08e982f7811d8b28e0836222868ad6f68ac86c2eb628c4952fc30085a29b00;
-
 /// @notice One ordered, nonempty list. Every signer must authorize a change of implementation.
-///         The list lives at the account address and survives migration, including any prior rotations.
+///         The list lives in the shared Keystore and survives migration, including any prior rotations.
 interface IPortableAccountCore {
     struct Signer {
         IVerifier verifier;
         bytes key;
     }
 
-    /// @custom:storage-location erc7201:leanaccount.storage.LeanAccount
-    struct Layout {
-        Signer[] signers;
-        uint256 updateNonce;
-    }
-
     event SignerAdded(IVerifier indexed verifier, bytes key);
     event SignerRemoved(IVerifier indexed verifier, bytes key);
     event Migrated(address indexed implementation);
 
+    error InvalidKeystore();
     error AlreadyInitialized();
     error NoSigners();
     error NotAVerifier(IVerifier verifier);
@@ -36,6 +27,8 @@ interface IPortableAccountCore {
     error NotPortableAccount();
     error SignersChanged();
     error UpdateNonceChanged();
+
+    function keystore() external view returns (address);
 
     function signers() external view returns (Signer[] memory);
 

@@ -6,12 +6,13 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
 import {IPortableImplementation} from "../src/interfaces/IPortableImplementation.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
+import {IKeystore} from "../src/interfaces/IKeystore.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 import {Setup} from "./utils/Setup.sol";
 
 contract NestedMigration is LeanAccount {
-    constructor(address helper) LeanAccount(new Signer[](0), helper) {}
+    constructor(address helper, IKeystore store) LeanAccount(new Signer[](0), helper, store) {}
 
     function setup(address other) external {
         require(updateNonce() == 2);
@@ -44,7 +45,7 @@ contract UpdatesTest is Setup {
         _handle(op);
         assertEq(account.updateNonce(), 2);
 
-        LeanAccount target = new LeanAccount(new IPortableAccountCore.Signer[](0), frameHelper);
+        LeanAccount target = new LeanAccount(new IPortableAccountCore.Signer[](0), frameHelper, keystore);
         op = _op(proxy, "", abi.encodeCall(IPortableAccountCore.migrate, (address(target), "")));
         op.signature = _pack(key.sign(entryPoint.getUserOpHash(op), 0));
         _handle(op);
@@ -56,7 +57,7 @@ contract UpdatesTest is Setup {
     function test_inlineProofAndCurrentAuthorizationCoverTheWholeBatch() public {
         LeanSphincsSigner.Key memory key = _key("current");
         LeanAccountWith4337 account = _aliceAccount(key);
-        LeanAccountWith4337 target = new LeanAccountWith4337(entryPoint, frameHelper);
+        LeanAccountWith4337 target = new LeanAccountWith4337(entryPoint, frameHelper, keystore);
         (address bob, uint256 bobKey) = makeAddrAndKey("bob");
         IPortableAccountCore.Signer[] memory next = new IPortableAccountCore.Signer[](1);
         next[0] = _signer(ecdsaVerifier, abi.encodePacked(bob));
@@ -97,7 +98,7 @@ contract UpdatesTest is Setup {
         account.proveSigners4337(next, proofs);
         assertEq(account.updateNonce(), 0);
 
-        NestedMigration target = new NestedMigration(frameHelper);
+        NestedMigration target = new NestedMigration(frameHelper, keystore);
         bytes memory setup = abi.encodeCall(target.setup, (address(implementation)));
         bytes[] memory staged = new bytes[](0);
         bytes memory action = abi.encodeCall(account.setSignersAndMigrate4337, (next, staged, address(target), setup));
@@ -113,7 +114,7 @@ contract UpdatesTest is Setup {
         assertEq(account.updateNonce(), 0);
         _assertSigners(account, _hybridSigners(alice, key));
 
-        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper);
+        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper, keystore);
         action = abi.encodeCall(account.setSignersAndMigrate4337, (next, staged, address(other), ""));
         op = _op(address(account), "", action);
         assertEq(op.nonce, 1);

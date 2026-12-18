@@ -18,7 +18,6 @@ contract DelegationTest is FrameSetup {
     using LeanSphincsSigner for LeanSphincsSigner.Key;
 
     /// keccak256(abi.encode(uint256(keccak256("leanaccount.storage.LeanAccount")) - 1)) & ~bytes32(uint256(0xff))
-    bytes32 constant LAYOUT_SLOT = 0x5c08e982f7811d8b28e0836222868ad6f68ac86c2eb628c4952fc30085a29b00;
 
     /// Alice's EOA.
     LeanAccountWith4337 account;
@@ -119,31 +118,22 @@ contract DelegationTest is FrameSetup {
         _assertSigners(proxy, signers);
     }
 
-    /// The signers are at a location of their own in the EOA's storage (ERC-7201), away from what other code the
-    /// EOA delegates to may keep.
     function test_theSignersAreAtTheirOwnLocation() public {
-        assertEq(
-            LAYOUT_SLOT,
-            keccak256(abi.encode(uint256(keccak256("leanaccount.storage.LeanAccount")) - 1)) & ~bytes32(uint256(0xff))
-        );
         _delegate(address(implementation));
         LeanSphincsSigner.Key memory key = _key("alice");
         vm.record();
         _initialize(key);
         (, bytes32[] memory writes) = vm.accesses(alice);
-        uint256 first = uint256(keccak256(abi.encode(LAYOUT_SLOT)));
-        uint256 longKey = uint256(keccak256(abi.encode(first + 3)));
-        for (uint256 i = 0; i < writes.length; i++) {
-            uint256 slot = uint256(writes[i]);
-            // the length of the list; the two slots of each signer; the two words of the 36-byte key
-            assertTrue(
-                writes[i] == LAYOUT_SLOT || (slot >= first && slot < first + 4) || slot == longKey
-                    || slot == longKey + 1,
-                "a write elsewhere"
-            );
+        assertEq(writes.length, 0);
+        (bytes32[] memory reads, bytes32[] memory storeWrites) = vm.accesses(address(keystore));
+        uint256 base = uint256(keccak256(abi.encode(alice, uint256(0))));
+        for (uint256 i; i < reads.length; ++i) {
+            assertLe(uint256(reads[i]) - base, 127);
         }
-        assertEq(uint256(vm.load(alice, LAYOUT_SLOT)), 2, "two signers");
-        assertEq(vm.load(alice, 0), 0);
+        for (uint256 i; i < storeWrites.length; ++i) {
+            assertLe(uint256(storeWrites[i]) - base, 127);
+        }
+        assertEq(keystore.signers(alice).length, 2);
     }
 
     /// An EOA has no proxy to upgrade: it changes its code by delegating again.
@@ -225,7 +215,7 @@ contract DelegationTest is FrameSetup {
         _verifyReverts(alice, APPROVE_EXECUTION_AND_PAYMENT, _missing(0, leanSphincsProof, keccak256(_publicKey(key))));
 
         // later, other code for the account
-        LeanAccountWith4337Harness other = new LeanAccountWith4337Harness(entryPoint, frameHelper, model);
+        LeanAccountWith4337Harness other = new LeanAccountWith4337Harness(entryPoint, frameHelper, model, keystore);
         _approved(false, key);
         vm.expectEmit(alice);
         emit IPortableAccountCore.Migrated(address(other));

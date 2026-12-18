@@ -6,9 +6,10 @@ import {P256} from "@openzeppelin/contracts/utils/cryptography/P256.sol";
 import {ERC7913P256Verifier} from "@openzeppelin/contracts/utils/cryptography/verifiers/ERC7913P256Verifier.sol";
 import {UniversalAccountFactory} from "../src/UniversalAccountFactory.sol";
 import {LeanAccount} from "../src/LeanAccount.sol";
-import {IPortableAccountCore as Core, SIGNER_STORAGE} from "../src/interfaces/IPortableAccountCore.sol";
+import {IPortableAccountCore as Core} from "../src/interfaces/IPortableAccountCore.sol";
 import {IPortableImplementation} from "../src/interfaces/IPortableImplementation.sol";
 import {IVerifier} from "../src/interfaces/IVerifier.sol";
+import {IKeystore} from "../src/interfaces/IKeystore.sol";
 import {PortableAccountCore} from "../src/PortableAccountCore.sol";
 import {EcdsaVerifier} from "../src/verifiers/EcdsaVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
@@ -18,8 +19,10 @@ import {Setup} from "./utils/Setup.sol";
 contract SetupWallet is PortableAccountCore, IPortableImplementation {
     uint256 public setting;
 
-    function checkSigners(Signer[] calldata) external pure returns (bytes32) {
-        return SIGNER_STORAGE;
+    constructor(IKeystore store) PortableAccountCore(store) {}
+
+    function checkSigners(Signer[] calldata) external view returns (address) {
+        return address(KEYSTORE);
     }
 
     function setup(uint256 value) external onlySelf {
@@ -31,6 +34,14 @@ contract SetupWallet is PortableAccountCore, IPortableImplementation {
         _replaceSigners(new Signer[](0));
     }
 
+    function writePolicy(Signer[] calldata list) external onlySelf {
+        KEYSTORE.setSigners(list);
+    }
+
+    function incrementNonce() external onlySelf {
+        KEYSTORE.increaseUpdateNonce();
+    }
+
     function nestedMigration(address destination) external onlySelf {
         this.migrate(destination, "");
     }
@@ -39,8 +50,8 @@ contract SetupWallet is PortableAccountCore, IPortableImplementation {
 }
 
 contract DifferentLayout is IPortableImplementation {
-    function checkSigners(Core.Signer[] calldata) external pure returns (bytes32) {
-        return keccak256("different.layout");
+    function checkSigners(Core.Signer[] calldata) external pure returns (address) {
+        return address(1);
     }
 }
 
@@ -92,7 +103,7 @@ contract GenericBootloaderTest is Setup {
         uint256[5] memory indices = [uint256(42), 7, 0, 1, type(uint256).max];
         address[5] memory predicted;
         uint256 before = vm.snapshotState();
-        UniversalAccountFactory first = new UniversalAccountFactory{salt: 0}(frameHelper);
+        UniversalAccountFactory first = new UniversalAccountFactory{salt: 0}(frameHelper, keystore);
         address original = address(first.initialImplementation());
         bytes32 codeHash = original.codehash;
         for (uint256 i; i < indices.length; ++i) {
@@ -107,7 +118,7 @@ contract GenericBootloaderTest is Setup {
 
         vm.chainId(block.chainid + 1);
         vm.etch(address(entryPoint), "");
-        UniversalAccountFactory second = new UniversalAccountFactory{salt: 0}(frameHelper);
+        UniversalAccountFactory second = new UniversalAccountFactory{salt: 0}(frameHelper, keystore);
         assertEq(address(first), address(second));
         assertEq(original, address(second.initialImplementation()));
         assertEq(original.codehash, codeHash);
@@ -254,7 +265,7 @@ contract GenericBootloaderTest is Setup {
         factory.createAndMigrateWithSig(list, 0, address(implementation), "", deadline, _pack(abi.encode(r, s)));
         assertEq(predicted.code.length, 0);
 
-        address target = address(new SetupWallet());
+        address target = address(new SetupWallet(keystore));
         // A compatible wallet does not make a plain ERC-7913 verifier a Frames adapter.
         vm.expectRevert(abi.encodeWithSelector(Core.InvalidKey.selector, list[0].verifier, list[0].key));
         factory.createAndMigrateWithClaim(list, 0, target, "", deadline);
@@ -424,14 +435,14 @@ contract GenericBootloaderTest is Setup {
     function test_signedSetupCannotRotateOrNestAMigrationAndCanRetry() public {
         Core.Signer[] memory list = _single();
         address account = factory.create(list, 0);
-        SetupWallet wallet = new SetupWallet();
+        SetupWallet wallet = new SetupWallet(keystore);
         address target = address(wallet);
         uint256 deadline = block.timestamp + 1 hours;
         bytes memory setup = abi.encodeCall(wallet.changePolicy, ());
         bytes32 hash = initialImplementation.migrationHash(account, target, setup, deadline);
         LeanAccount boot = LeanAccount(payable(account));
         bytes memory proofs = _pack(_ecdsa(aliceKey, hash));
-        vm.expectRevert(Core.SignersChanged.selector);
+        vm.expectRevert(Core.NoSigners.selector);
         boot.migrateSigned(target, setup, deadline, proofs);
         setup = abi.encodeCall(wallet.nestedMigration, (address(implementation)));
         hash = initialImplementation.migrationHash(account, target, setup, deadline);
@@ -451,5 +462,22 @@ contract GenericBootloaderTest is Setup {
         assertEq(boot.updateNonce(), 1);
         assertEq(SetupWallet(payable(account)).setting(), 42);
         _assertSigners(boot, list);
+    }
+
+    function test_setupCannotChangeKeystore() public {
+        Core.Signer[] memory initial = _single();
+        address account = factory.create(initial, 0);
+        SetupWallet target = new SetupWallet(keystore);
+        Core.Signer[] memory next = _single();
+        next[0].key = abi.encodePacked(recipient);
+        bytes memory setup = abi.encodeCall(target.writePolicy, (next));
+        uint256 deadline = block.timestamp + 1 hours;
+        bytes32 hash = initialImplementation.migrationHash(account, address(target), setup, deadline);
+        vm.expectRevert(Core.SignersChanged.selector);
+        LeanAccount(payable(account)).migrateSigned(address(target), setup, deadline, _pack(_ecdsa(aliceKey, hash)));
+        setup = abi.encodeCall(target.incrementNonce, ());
+        hash = initialImplementation.migrationHash(account, address(target), setup, deadline);
+        vm.expectRevert(Core.UpdateNonceChanged.selector);
+        LeanAccount(payable(account)).migrateSigned(address(target), setup, deadline, _pack(_ecdsa(aliceKey, hash)));
     }
 }

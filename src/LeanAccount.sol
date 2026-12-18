@@ -4,6 +4,7 @@ pragma solidity ^0.8.28;
 import {MessageHashUtils} from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import {ERC1967Utils} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import {IUniversalAccountFactory} from "./interfaces/IUniversalAccountFactory.sol";
+import {IKeystore} from "./interfaces/IKeystore.sol";
 import {LeanAccountBase} from "./LeanAccountBase.sol";
 import {SignerValidation} from "./libraries/SignerValidation.sol";
 
@@ -19,7 +20,9 @@ contract LeanAccount is LeanAccountBase {
     error WrongInitialSigners();
     error InvalidAuthorization();
 
-    constructor(Signer[] memory initialSigners, address frameHelper_) LeanAccountBase(frameHelper_) {
+    constructor(Signer[] memory initialSigners, address frameHelper_, IKeystore keystore_)
+        LeanAccountBase(frameHelper_, keystore_)
+    {
         if (initialSigners.length != 0) _setInitialSigners(initialSigners);
     }
 
@@ -41,6 +44,11 @@ contract LeanAccount is LeanAccountBase {
     function _requireInitial(Signer[] memory initial, uint256 deploymentNonce) private view {
         _requireActivationOpen();
         require(FACTORY.getAddress(initial, deploymentNonce) == address(this), WrongInitialSigners());
+        Signer[] memory current = _signers();
+        require(
+            current.length == 0 || keccak256(abi.encode(current)) == keccak256(abi.encode(initial)),
+            WrongInitialSigners()
+        );
     }
 
     function _requireActivationOpen() private view {
@@ -86,7 +94,6 @@ contract LeanAccount is LeanAccountBase {
     {
         require(block.timestamp <= deadline, InvalidAuthorization());
         _requireActivationOpen();
-        // At update nonce zero, initializeProxy already checked the stored list and index against this address.
         require(_signers().length != 0, NoSigners());
         return migrationHash(address(this), target, initData, deadline);
     }

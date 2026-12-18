@@ -22,14 +22,14 @@ contract FrameBootloaderTest is FrameSetup {
 
     function setUp() public override {
         super.setUp();
-        frames = new LeanAccountHarness(new Core.Signer[](0), frameHelper, model);
+        frames = new LeanAccountHarness(new Core.Signer[](0), frameHelper, model, keystore);
         deadline = block.timestamp + 1 hours;
 
         address owner;
         (owner, relayKey) = makeAddrAndKey("independent relay");
         Core.Signer[] memory list = new Core.Signer[](1);
         list[0] = _signer(ecdsaVerifier, abi.encodePacked(owner));
-        relay = address(new LeanAccountHarness(list, frameHelper, model));
+        relay = address(new LeanAccountHarness(list, frameHelper, model, keystore));
         vm.deal(relay, 1 ether);
 
         // Constructors check the deployed helper's runtime before we substitute the instruction model.
@@ -246,7 +246,7 @@ contract FrameBootloaderTest is FrameSetup {
         uint256 deploymentNonce = 42;
         address sender = factory.getAddress(initial, deploymentNonce);
         vm.deal(sender, 1 ether);
-        SetupWallet wallet = new SetupWallet();
+        SetupWallet wallet = new SetupWallet(keystore);
         bytes memory setup = abi.encodeCall(wallet.setup, (123));
 
         // The relay approves its transaction. Alice's proofs authorize only this installation.
@@ -315,10 +315,10 @@ contract FrameBootloaderTest is FrameSetup {
         factory.createAndMigrateWithClaim(initial, 0, incompatible, "", deadline);
         assertEq(sender.code.length, 0);
 
-        SetupWallet wallet = new SetupWallet();
+        SetupWallet wallet = new SetupWallet(keystore);
         bytes memory setup = abi.encodeCall(wallet.changePolicy, ());
         _proveInstallation(sender, address(wallet), setup);
-        vm.expectRevert(Core.SignersChanged.selector);
+        vm.expectRevert(Core.NoSigners.selector);
         factory.createAndMigrateWithClaim(initial, 0, address(wallet), setup, deadline);
         assertEq(sender.code.length, 0);
 
@@ -544,5 +544,42 @@ contract FrameBootloaderTest is FrameSetup {
         assertEq(primary.updateNonce(), 0);
         _proveLeanSphincs(key, 0, _begin(sender));
         _verify(sender, APPROVE_EXECUTION_AND_PAYMENT);
+    }
+
+    function test_directFirstWriteCannotOpenActivation() public {
+        Core.Signer[] memory initial = _single();
+        address sender = factory.deploy(keccak256(abi.encode(initial, uint256(0))));
+        LeanAccount account = LeanAccount(payable(sender));
+        (address otherOwner, uint256 otherKey) = makeAddrAndKey("other owner");
+        Core.Signer[] memory other = _single();
+        other[0].key = abi.encodePacked(otherOwner);
+
+        _proveEcdsa(aliceKey, 0, _begin(sender));
+        model.verifyFrame(APPROVE_EXECUTION_AND_PAYMENT);
+        vm.prank(FRAME_ENTRY_POINT);
+        account.verifyInitialFrame(initial, 0);
+        assertTrue(_senderFrame(address(keystore), 0, abi.encodeCall(keystore.setSigners, (other))));
+        _assertSigners(account, other);
+        assertEq(account.updateNonce(), 0);
+
+        vm.expectRevert(LeanAccount.WrongInitialSigners.selector);
+        account.initializeProxy(initial, 0);
+        vm.prank(FRAME_ENTRY_POINT);
+        vm.expectRevert(LeanAccount.WrongInitialSigners.selector);
+        account.verifyInitialFrame(initial, 0);
+
+        bytes32 digest = account.migrationHash(sender, address(frames), "", deadline);
+        vm.expectRevert(LeanAccount.InvalidAuthorization.selector);
+        account.migrateSigned(address(frames), "", deadline, _pack(_ecdsa(aliceKey, digest)));
+        _begin(relay);
+        _proveEcdsa(aliceKey, digest, digest);
+        vm.expectRevert(_missing(0, SECP256K1_VERIFIER, keccak256(abi.encode(otherOwner))));
+        account.migrateWithClaim(address(frames), "", deadline);
+
+        _proveEcdsa(otherKey, 0, _begin(sender));
+        _verify(sender, APPROVE_EXECUTION_AND_PAYMENT);
+        account.migrateSigned(address(frames), "", deadline, _pack(_ecdsa(otherKey, digest)));
+        assertEq(account.implementation(), address(frames));
+        _assertSigners(account, other);
     }
 }

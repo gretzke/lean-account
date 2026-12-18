@@ -83,7 +83,8 @@ contract FrameUpdatesTest is FrameSetup {
     }
 
     function test_framesOnlyDelegateRequiresBothPoliciesAndRollsBackOnFailedDelegation() public {
-        LeanAccountHarness source = new LeanAccountHarness(new IPortableAccountCore.Signer[](0), frameHelper, model);
+        LeanAccountHarness source =
+            new LeanAccountHarness(new IPortableAccountCore.Signer[](0), frameHelper, model, keystore);
         _delegate(address(source));
         LeanAccountBase account = LeanAccountBase(payable(alice));
         LeanSphincsSigner.Key memory original = _key("original");

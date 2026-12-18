@@ -275,17 +275,32 @@ contract VerifiersTest is Setup {
         assertGt(inLeanSphincs[0x20], 0, "KECCAK256");
     }
 
-    /// Account creation uses storage only on the newly created proxy.
+    /// Account creation uses storage on the proxy and its associated Keystore slots.
     function test_theFactoryReadsAndWritesNoStorage() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         IPortableAccountCore.Signer[] memory initial = _hybridSigners(alice, key);
         vm.record();
-        factory.create(initial, 0);
-        factory.create(initial, 42);
+        address first = factory.create(initial, 0);
+        address second = factory.create(initial, 42);
         factory.create(initial, 42);
         factory.getAddress(initial, 42);
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(factory));
         assertEq(reads.length + writes.length, 0, "CREATE2 factory");
+        (reads, writes) = vm.accesses(address(keystore));
+        uint256 baseFirst = uint256(keccak256(abi.encode(first, uint256(0))));
+        uint256 baseSecond = uint256(keccak256(abi.encode(second, uint256(0))));
+        for (uint256 i; i < reads.length; ++i) {
+            uint256 slot = uint256(reads[i]);
+            assertTrue(
+                (slot >= baseFirst && slot - baseFirst <= 127) || (slot >= baseSecond && slot - baseSecond <= 127)
+            );
+        }
+        for (uint256 i; i < writes.length; ++i) {
+            uint256 slot = uint256(writes[i]);
+            assertTrue(
+                (slot >= baseFirst && slot - baseFirst <= 127) || (slot >= baseSecond && slot - baseSecond <= 127)
+            );
+        }
         (reads, writes) = vm.accesses(address(initialImplementation));
         assertEq(reads.length + writes.length, 0, "bootloader");
         (reads, writes) = vm.accesses(address(implementation));

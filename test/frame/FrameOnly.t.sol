@@ -9,6 +9,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {IVerifier} from "../../src/interfaces/IVerifier.sol";
 import {LeanAccountWith4337} from "../../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../../src/interfaces/IPortableAccountCore.sol";
+import {IKeystore} from "../../src/interfaces/IKeystore.sol";
 import {LeanAccount} from "../../src/LeanAccount.sol";
 import {LeanAccountBase} from "../../src/LeanAccountBase.sol";
 import {LeanSphincsSigner} from "../utils/LeanSphincsSigner.sol";
@@ -26,7 +27,7 @@ contract FrameOnlyTest is FrameSetup {
 
     function setUp() public override {
         super.setUp();
-        onlyCode = new LeanAccountHarness(new IPortableAccountCore.Signer[](0), frameHelper, model);
+        onlyCode = new LeanAccountHarness(new IPortableAccountCore.Signer[](0), frameHelper, model, keystore);
         account = LeanAccount(payable(alice));
         vm.deal(alice, 10 ether);
     }
@@ -138,15 +139,16 @@ contract FrameOnlyTest is FrameSetup {
         LeanSphincsSigner.Key memory key = _key("dan");
         IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(key.pkSeed, key.pkRoot);
         bytes32 salt = keccak256("dan");
-        bytes32 initCodeHash =
-            keccak256(abi.encodePacked(type(LeanAccountHarness).creationCode, abi.encode(initial, frameHelper, model)));
+        bytes32 initCodeHash = keccak256(
+            abi.encodePacked(type(LeanAccountHarness).creationCode, abi.encode(initial, frameHelper, model, keystore))
+        );
         address dan = vm.computeCreate2Address(salt, initCodeHash, address(this));
         assertEq(dan.code.length, 0);
         vm.deal(dan, 10 ether);
 
         _proveLeanSphincs(key, 0, _begin(dan));
         // Model the DEFAULT deploy frame with a CREATE2 by this test contract acting as the deployer.
-        LeanAccount danAccount = new LeanAccountHarness{salt: salt}(initial, frameHelper, model);
+        LeanAccount danAccount = new LeanAccountHarness{salt: salt}(initial, frameHelper, model, keystore);
         assertEq(address(danAccount), dan);
         _assertSigners(danAccount, initial);
         _verify(dan, APPROVE_EXECUTION_AND_PAYMENT);
@@ -160,7 +162,7 @@ contract FrameOnlyTest is FrameSetup {
         LeanSphincsSigner.Key memory replacement = _key("dan replacement");
         IPortableAccountCore.Signer[] memory initial = _leanSphincsSigners(original.pkSeed, original.pkRoot);
         IPortableAccountCore.Signer[] memory next = _leanSphincsSigners(replacement.pkSeed, replacement.pkRoot);
-        LeanAccount danAccount = new LeanAccountHarness(initial, frameHelper, model);
+        LeanAccount danAccount = new LeanAccountHarness(initial, frameHelper, model, keystore);
         address dan = address(danAccount);
         bytes32 codeHash = dan.codehash;
         model.setRefuseDelegation(true); // A deployed contract cannot use SETSELFDELEGATE.
@@ -185,12 +187,20 @@ contract FrameOnlyTest is FrameSetup {
         _assertSigners(danAccount, next);
     }
 
+    function test_constructorRequiresKeystoreCode() public {
+        IPortableAccountCore.Signer[] memory empty = new IPortableAccountCore.Signer[](0);
+        vm.expectRevert(IPortableAccountCore.InvalidKeystore.selector);
+        new LeanAccount(empty, frameHelper, IKeystore(address(0)));
+        vm.expectRevert(IPortableAccountCore.InvalidKeystore.selector);
+        new LeanAccount(empty, frameHelper, IKeystore(recipient));
+    }
+
     function test_constructorRequiresThePinnedFrameHelper() public {
         IPortableAccountCore.Signer[] memory noSigners = new IPortableAccountCore.Signer[](0);
         vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
-        new LeanAccount(noSigners, recipient);
+        new LeanAccount(noSigners, recipient, keystore);
         vm.expectRevert(LeanAccountBase.FrameInstructionFailed.selector);
-        new LeanAccount(noSigners, address(counter));
+        new LeanAccount(noSigners, address(counter), keystore);
     }
 
     function test_carterBootstrapsTheDualAccountAndSpendsThroughBothTransports() public {

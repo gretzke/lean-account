@@ -30,7 +30,7 @@ Other ordered lists of verifier and key pairs are supported.
 
                 migrate(implementation, initData)
 
-           One ordered list at a known storage location
+           One ordered list in the shared Keystore
                  Every signer required for migration
               Migration retains address and signers
                    Shared account update nonce
@@ -237,7 +237,7 @@ current and proposed signer. For example, Alice can drop her ECDSA co-signer by 
 and keeping just the leanSPHINCS entry. The address, original CREATE2 salt and implementation stay the same.
 
 [`IPortableAccountCore`](src/interfaces/IPortableAccountCore.sol) defines `migrate(implementation, initData)`, `signers()`,
-`updateNonce()` and the ERC-7201 layout at `leanaccount.storage.LeanAccount`. Each entry is a verifier address and key bytes.
+`updateNonce()` and the shared Keystore. Each entry is a verifier address and key bytes.
 The ordered list must be nonempty and every signer is required. Both wallets can select other
 schemes, including a single PQ key. Losing any required key blocks authorized rotation and migration.
 There is no threshold recovery.
@@ -249,7 +249,7 @@ There is no threshold recovery.
    or a `SENDER` self-call for Frames.
 2. The destination implementation must accept the live list through
    [`IPortableImplementation.checkSigners`](src/interfaces/IPortableImplementation.sol)
-   and return `SIGNER_STORAGE`. Our implementations perform this check only when called directly.
+   and return the same Keystore address. Our implementations perform this check only when called directly.
 3. If supplied, `initData` runs by delegatecall into the new code **before** switching. It sees the account's
    storage and the caller of `migrate` (the account for installation or a self-call, the EntryPoint
    for a direct migration UserOperation).
@@ -258,7 +258,7 @@ There is no threshold recovery.
 4. A proxy updates its ERC-1967 implementation slot. A delegated EOA requests `SETSELFDELEGATE`. Its new code
    takes effect at the end of the top-level frame under [EIP-7851](https://eips.ethereum.org/EIPS/eip-7851).
 
-The check catches mismatched storage identifiers and rejected keys. It cannot establish that an arbitrary
+The check catches mismatched Keystore addresses and rejected keys. It cannot establish that an arbitrary
 verifier implements ERC-7913 correctly or that a third-party wallet will honor future migrations. **Choosing the destination grants it full control.**
 Verify the actual code and supported transports on that chain before signing. Installing a Frames-only
 destination on a chain without compatible Frames can strand the account. The factory retains no upgrade
@@ -319,15 +319,13 @@ For ERC-4337, pass an empty proof array after [staging proofs](#erc-4337) if the
 would exceed the public mempool limit. The migration is last. A delegated EOA continues to run its
 previous implementation until the top-level frame commits.
 
-The shared ERC-7201 layout keeps `signers` at its original slot and appends `uint256 updateNonce`.
+The shared Keystore stores `signers` and `updateNonce` for each account.
 Initialization starts at zero. Each successful rotation or migration increments the nonce once,
 so a combined update increments it twice.
 Ordinary payments, proof registration and reverted updates leave it unchanged. It is independent of
 the EntryPoint and transaction nonces. This release has no cross-chain history replay.
 
-All destinations must support the shared layout and `checkSigners`. A modular wallet with a different
-storage layout needs to implement this interface and preserve the signer list and nonce before it can
-be used directly. There is no separate arbitrary installation path.
+All destinations must use the same Keystore and implement `checkSigners`. There is no separate arbitrary installation path.
 
 ## Four account flows
 

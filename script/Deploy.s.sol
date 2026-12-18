@@ -34,11 +34,14 @@ contract Deploy is FrameDeployment {
     function run() external returns (address factory, address account, address accountWith4337) {
         deployVerifiers();
         address frameHelper;
-        (factory, account, frameHelper) = _deployFrames();
+        address keystore;
+        (factory, account, frameHelper, keystore) = _deployFrames();
         if (ENTRY_POINT_V09.code.length != 0) {
             vm.startBroadcast();
             accountWith4337 = _create2(
-                abi.encodePacked(type(LeanAccountWith4337).creationCode, abi.encode(ENTRY_POINT_V09, frameHelper))
+                abi.encodePacked(
+                    type(LeanAccountWith4337).creationCode, abi.encode(ENTRY_POINT_V09, frameHelper, keystore)
+                )
             );
             vm.stopBroadcast();
         }

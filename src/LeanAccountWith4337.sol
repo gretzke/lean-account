@@ -10,6 +10,7 @@ import {LowLevelCall} from "@openzeppelin/contracts/utils/LowLevelCall.sol";
 import {TransientSlot} from "@openzeppelin/contracts/utils/TransientSlot.sol";
 import {IExecution4337} from "./interfaces/IExecution4337.sol";
 import {IVerifier} from "./interfaces/IVerifier.sol";
+import {IKeystore} from "./interfaces/IKeystore.sol";
 import {LeanAccountBase} from "./LeanAccountBase.sol";
 import {SignerValidation} from "./libraries/SignerValidation.sol";
 
@@ -48,7 +49,9 @@ contract LeanAccountWith4337 is LeanAccountBase, IAccount, ERC7821, IExecution43
     error PendingExecution();
     error UnsupportedExecution();
 
-    constructor(IEntryPoint entryPoint_, address frameHelper_) LeanAccountBase(frameHelper_) {
+    constructor(IEntryPoint entryPoint_, address frameHelper_, IKeystore keystore_)
+        LeanAccountBase(frameHelper_, keystore_)
+    {
         ENTRY_POINT = entryPoint_;
         // Avoid a call back into the EntryPoint during validation (ERC-7562).
         SENDER_CREATOR = address(entryPoint_.senderCreator());

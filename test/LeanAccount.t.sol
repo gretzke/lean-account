@@ -24,6 +24,7 @@ import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
 import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
 import {IFrameVerifier} from "../src/interfaces/IFrameVerifier.sol";
 import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {Counter, Setup} from "./utils/Setup.sol";
 
 contract RevertingVerifier is IVerifier, IFrameVerifier {
@@ -585,7 +586,7 @@ contract LeanAccountTest is Setup {
         IPortableAccountCore.Signer[] memory signers = _hybridSigners(alice, key);
         // other code: LeanAccountWith4337 again, of another EntryPoint
         EntryPoint otherEntryPoint = new EntryPoint();
-        LeanAccountWith4337 other = new LeanAccountWith4337(otherEntryPoint, frameHelper);
+        LeanAccountWith4337 other = new LeanAccountWith4337(otherEntryPoint, frameHelper, keystore);
 
         PackedUserOperation memory op =
             _selfOp(account, abi.encodeCall(IPortableAccountCore.migrate, (address(other), "")));
@@ -610,7 +611,7 @@ contract LeanAccountTest is Setup {
     function test_upgrade_refusesOthersAndWhatIsNotAnImplementation() public {
         LeanSphincsSigner.Key memory key = _key("alice");
         LeanAccountWith4337 account = _aliceAccount(key);
-        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper);
+        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper, keystore);
 
         address[3] memory callers = [address(this), address(factory), alice];
         for (uint256 i = 0; i < callers.length; i++) {
@@ -782,17 +783,16 @@ contract LeanAccountTest is Setup {
         vm.record();
         assertEq(_validate(account, userOpHash, signatures), SIG_VALIDATION_SUCCESS);
         (bytes32[] memory reads, bytes32[] memory writes) = vm.accesses(address(account));
-        // eight slots: the implementation of the proxy; the length of the list; the verifier and the key (20 bytes:
-        // one slot) of the ECDSA signer; the verifier and the key (36 bytes: its length, then two slots) of the
-        // leanSphincs signer
-        uint256 slots;
-        for (uint256 i = 0; i < reads.length; i++) {
-            uint256 j = 0;
-            while (j < i && reads[j] != reads[i]) j++;
-            if (j == i) slots++;
-        }
-        assertEq(slots, 8, "slots read");
+        assertEq(reads.length, 1, "proxy implementation read");
+        assertEq(reads[0], bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1));
         assertEq(writes.length, 0, "writes");
+        (reads, writes) = vm.accesses(address(keystore));
+        assertGt(reads.length, 0);
+        assertEq(writes.length, 0);
+        uint256 base = uint256(keccak256(abi.encode(address(account), uint256(0))));
+        for (uint256 i; i < reads.length; ++i) {
+            assertLe(uint256(reads[i]) - base, 127);
+        }
         address[5] memory others = [
             address(implementation),
             address(ecdsaVerifier),
@@ -904,5 +904,31 @@ contract LeanAccountTest is Setup {
             emit log_named_uint("validateUserOp, ECDSA and leanSphincs: gas of the call", vm.lastCallGas().gasTotalUsed);
         }
         assertEq(count, 3, "vectors");
+    }
+
+    function test_directKeystoreWriteThroughExecution() public {
+        IPortableAccountCore.Signer[] memory initial = new IPortableAccountCore.Signer[](1);
+        initial[0] = _signer(ecdsaVerifier, abi.encodePacked(alice));
+        LeanAccountWith4337 account = _create(initial);
+        IPortableAccountCore.Signer[] memory next = new IPortableAccountCore.Signer[](1);
+        next[0] = _signer(ecdsaVerifier, abi.encodePacked(recipient));
+        vm.recordLogs();
+        vm.prank(address(entryPoint));
+        account.execute(BATCH_MODE, abi.encode(_executionForKeystore(next)));
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 1);
+        assertEq(logs[0].emitter, address(keystore));
+        assertEq(logs[0].topics[0], keccak256("SignersSet(address,uint256)"));
+        assertEq(account.updateNonce(), 1);
+        _assertSigners(account, next);
+    }
+
+    function _executionForKeystore(IPortableAccountCore.Signer[] memory next)
+        private
+        view
+        returns (Execution[] memory calls)
+    {
+        calls = new Execution[](1);
+        calls[0] = Execution(address(keystore), 0, abi.encodeCall(keystore.setSigners, (next)));
     }
 }

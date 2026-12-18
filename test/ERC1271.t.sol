@@ -82,7 +82,7 @@ contract ERC1271Test is FrameSetup {
 
         Core.Signer[] memory list = _single();
         list[0].verifier = IVerifier(address(new ClaimOnlyVerifier()));
-        LeanAccount claimOnly = new LeanAccount(list, frameHelper);
+        LeanAccount claimOnly = new LeanAccount(list, frameHelper, keystore);
         bytes memory proof = _pack(_ecdsa(aliceKey, claimOnly.messageHash(HASH)));
         assertEq(claimOnly.isValidSignature(HASH, proof), INVALID);
     }
@@ -250,11 +250,11 @@ contract ERC1271Test is FrameSetup {
 
     function test_messageSurvivesFailedMigrationAndRoundTripBetweenLeanWallets() public {
         LeanAccount account = LeanAccount(payable(factory.create(_single(), 0)));
-        SetupWallet other = new SetupWallet();
+        SetupWallet other = new SetupWallet(keystore);
         bytes32 digest = account.messageHash(HASH);
         bytes memory proof = _pack(_ecdsa(aliceKey, digest));
         vm.startPrank(address(account));
-        vm.expectRevert(Core.SignersChanged.selector);
+        vm.expectRevert(Core.NoSigners.selector);
         account.migrate(address(other), abi.encodeCall(other.changePolicy, ()));
         assertEq(account.isValidSignature(HASH, proof), VALID);
         account.migrate(address(implementation), "");

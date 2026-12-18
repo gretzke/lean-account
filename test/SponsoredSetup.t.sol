@@ -6,6 +6,7 @@ import {PackedUserOperation} from "account-abstraction/interfaces/PackedUserOper
 import {TestPaymasterAcceptAll} from "account-abstraction/test/TestPaymasterAcceptAll.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {IPortableAccountCore} from "../src/interfaces/IPortableAccountCore.sol";
+import {IKeystore} from "../src/interfaces/IKeystore.sol";
 import {LeanAccountWith4337} from "../src/LeanAccountWith4337.sol";
 import {LeanAccountBase} from "../src/LeanAccountBase.sol";
 import {Setup} from "./utils/Setup.sol";
@@ -16,7 +17,9 @@ import {LeanSphincsSigner} from "./utils/LeanSphincsSigner.sol";
 contract SponsoredDelegationHarness is LeanAccountWith4337 {
     address public pendingDelegate;
 
-    constructor(IEntryPoint entryPoint_, address helper) LeanAccountWith4337(entryPoint_, helper) {}
+    constructor(IEntryPoint entryPoint_, address helper, IKeystore store)
+        LeanAccountWith4337(entryPoint_, helper, store)
+    {}
 
     function _setSelfDelegate(address target) internal override {
         pendingDelegate = target;
@@ -107,7 +110,7 @@ contract SponsoredSetupTest is Setup {
     }
 
     function test_sponsoredSetupRequestsRetirementInTheFirstOperation() public {
-        implementation = new SponsoredDelegationHarness(entryPoint, frameHelper);
+        implementation = new SponsoredDelegationHarness(entryPoint, frameHelper, keystore);
         (PackedUserOperation memory op,, IPortableAccountCore.Signer[] memory signers) = _retirement();
         vm.signAndAttachDelegation(address(implementation), aliceKey);
         _handle(op);
@@ -225,7 +228,7 @@ contract SponsoredSetupTest is Setup {
         IPortableAccountCore.Signer[] memory signers = _hybridSigners(alice, _key("new PQ key"));
         bytes32 digest = implementation.sponsoredSetupHash(alice, signers);
         assertNotEq(digest, implementation.sponsoredSetupHash(recipient, signers));
-        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper);
+        LeanAccountWith4337 other = new LeanAccountWith4337(entryPoint, frameHelper, keystore);
         assertNotEq(digest, other.sponsoredSetupHash(alice, signers));
         vm.chainId(block.chainid + 1);
         assertNotEq(digest, implementation.sponsoredSetupHash(alice, signers));

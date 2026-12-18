@@ -77,6 +77,8 @@ class Account:
     def __init__(self):
         self.initial_implementation = call(FACTORY, "initialImplementation()(address)")
         self.entry_point = call(IMPLEMENTATION, "entryPoint()(address)")
+        if call(self.initial_implementation, "keystore()(address)").lower() != call(IMPLEMENTATION, "keystore()(address)").lower():
+            sys.exit("factory and implementation use different Keystores")
         if os.path.exists(STATE):
             state = json.load(open(STATE))
         else:
